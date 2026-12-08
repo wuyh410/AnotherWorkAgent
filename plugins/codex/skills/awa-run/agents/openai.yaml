@@ -1,0 +1,14 @@
+interface:
+  display_name: "AWA Run (AGY Subagent)"
+  short_description: "Manually dispatch task or plan steps to native agy subagent(s)"
+  icon_small: "./assets/awa-run.svg"
+  icon_large: "./assets/awa-run.svg"
+  brand_color: "#4F46E5"
+  default_prompt: "Use $awa-run to dispatch this task or plan to native agy subagent(s)."
+policy:
+  allow_implicit_invocation: false
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "another-work-agent-bridge"
+      description: "Shared AnotherWorkAgent MCP relay"

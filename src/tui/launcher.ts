@@ -1,0 +1,170 @@
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+export interface LaunchTuiOptions {
+  taskId: string;
+  target: string;
+  cwd: string;
+  dataDir: string;
+  cliEntryPath: string;
+  nodePath?: string;
+}
+
+export interface LaunchTuiResult {
+  terminal: string;
+  pid?: number;
+  commandPreview: string;
+}
+
+function commandExistsOnWindows(exe: string): string | undefined {
+  try {
+    const out = execFileSync("where.exe", [exe], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    const first = out
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .find(Boolean);
+    return first && fs.existsSync(first) ? first : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function commandExistsUnix(bin: string): boolean {
+  try {
+    execFileSync("which", [bin], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function shellQuotePosix(arg: string): string {
+  return `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
+  const nodeBin = options.nodePath || process.execPath;
+  const title = `AWA: ${options.target} (${options.taskId})`;
+  const runnerArgs = [
+    options.cliEntryPath,
+    "tui-run",
+    options.taskId,
+    "--data-dir",
+    options.dataDir,
+  ];
+
+  if (process.platform === "win32") {
+    const wtPath = commandExistsOnWindows("wt.exe");
+    if (wtPath) {
+      const wtArgs = [
+        "-w",
+        "0",
+        "nt",
+        "-d",
+        options.cwd,
+        "--title",
+        title,
+        nodeBin,
+        ...runnerArgs,
+      ];
+      const child = spawn(wtPath, wtArgs, {
+        cwd: options.cwd,
+        detached: true,
+        stdio: "ignore",
+        shell: false,
+      });
+      child.unref();
+      return {
+        terminal: "windows-terminal",
+        pid: child.pid,
+        commandPreview: `wt.exe ${wtArgs.join(" ")}`,
+      };
+    }
+
+    // Fallback: open a new console window via PowerShell Start-Process
+    const psBin = commandExistsOnWindows("pwsh.exe") || "powershell.exe";
+    const escapedArgs = runnerArgs.map((a) => `'${a.replace(/'/g, "''")}'`).join(", ");
+    const psCmd = `Start-Process -FilePath '${nodeBin.replace(/'/g, "''")}' -ArgumentList @(${escapedArgs}) -WorkingDirectory '${options.cwd.replace(/'/g, "''")}'`;
+    const child = spawn(psBin, ["-NoProfile", "-Command", psCmd], {
+      cwd: options.cwd,
+      detached: true,
+      stdio: "ignore",
+      shell: false,
+      windowsHide: true,
+    });
+    child.unref();
+    return {
+      terminal: path.basename(psBin),
+      pid: child.pid,
+      commandPreview: `${psBin} -NoProfile -Command ${psCmd}`,
+    };
+  }
+
+  if (process.env.TMUX && commandExistsUnix("tmux")) {
+    const cmdStr = [nodeBin, ...runnerArgs].map(shellQuotePosix).join(" ");
+    const child = spawn("tmux", ["new-window", "-c", options.cwd, "-n", title, cmdStr], {
+      cwd: options.cwd,
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    return {
+      terminal: "tmux",
+      pid: child.pid,
+      commandPreview: `tmux new-window -c ${options.cwd} ${cmdStr}`,
+    };
+  }
+
+  if (process.platform === "darwin") {
+    const cmdStr = `cd ${shellQuotePosix(options.cwd)} && ${[nodeBin, ...runnerArgs].map(shellQuotePosix).join(" ")}`;
+    const appleScript = `tell application "Terminal"
+  activate
+  do script ${JSON.stringify(cmdStr)}
+end tell`;
+    const child = spawn("osascript", ["-e", appleScript], {
+      cwd: options.cwd,
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    return {
+      terminal: "macos-terminal",
+      pid: child.pid,
+      commandPreview: cmdStr,
+    };
+  }
+
+  // Linux desktop terminal fallback
+  const linuxTerms: Array<{ bin: string; makeArgs: () => string[] }> = [
+    { bin: "gnome-terminal", makeArgs: () => ["--working-directory", options.cwd, "--", nodeBin, ...runnerArgs] },
+    { bin: "kitty", makeArgs: () => ["--directory", options.cwd, "--title", title, nodeBin, ...runnerArgs] },
+    { bin: "alacritty", makeArgs: () => ["--working-directory", options.cwd, "-t", title, "-e", nodeBin, ...runnerArgs] },
+    { bin: "x-terminal-emulator", makeArgs: () => ["-e", nodeBin, ...runnerArgs] },
+  ];
+
+  for (const term of linuxTerms) {
+    if (commandExistsUnix(term.bin)) {
+      const args = term.makeArgs();
+      const child = spawn(term.bin, args, {
+        cwd: options.cwd,
+        detached: true,
+        stdio: "ignore",
+      });
+      child.unref();
+      return {
+        terminal: term.bin,
+        pid: child.pid,
+        commandPreview: `${term.bin} ${args.join(" ")}`,
+      };
+    }
+  }
+
+  throw new Error(
+    `Could not find a supported terminal emulator to launch TUI. Run manually: ${nodeBin} ${runnerArgs.join(" ")}`
+  );
+}

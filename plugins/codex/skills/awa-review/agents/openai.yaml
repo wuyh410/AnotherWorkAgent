@@ -1,0 +1,14 @@
+interface:
+  display_name: "AWA Review (AGY ↔ Codex)"
+  short_description: "Manually request AGY review or locally review AGY changes"
+  icon_small: "./assets/awa-review.svg"
+  icon_large: "./assets/awa-review.svg"
+  brand_color: "#059669"
+  default_prompt: "Use $awa-review to ask AGY to review current changes or locally review AGY work."
+policy:
+  allow_implicit_invocation: false
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "another-work-agent-bridge"
+      description: "Shared AnotherWorkAgent MCP relay"

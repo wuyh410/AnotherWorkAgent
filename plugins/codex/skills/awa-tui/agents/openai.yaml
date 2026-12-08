@@ -1,0 +1,14 @@
+interface:
+  display_name: "AWA TUI (AGY Handoff)"
+  short_description: "Manually launch an interactive AGY CLI TUI handoff window"
+  icon_small: "./assets/awa-tui.svg"
+  icon_large: "./assets/awa-tui.svg"
+  brand_color: "#0F172A"
+  default_prompt: "Use $awa-tui to hand off this task to an interactive AGY TUI window."
+policy:
+  allow_implicit_invocation: false
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "another-work-agent-bridge"
+      description: "Shared AnotherWorkAgent MCP relay"

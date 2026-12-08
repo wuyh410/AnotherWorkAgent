@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "another-work-agent-bridge": {
+      "command": "node",
+      "args": ["__AWA_CLI_PATH__", "mcp"]
+    }
+  }
+}

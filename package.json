@@ -1,0 +1,30 @@
+{
+  "name": "another-work-agent",
+  "version": "0.3.0",
+  "description": "Bidirectional cross-CLI MCP relay and plugin suite for Antigravity (AGY) and Codex CLI (structured task briefs, autonomous verification, TUI handoff, and bidirectional explicit reviews).",
+  "type": "module",
+  "bin": {
+    "awa": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "install:agy": "node scripts/install-agy-plugin.mjs",
+    "install:codex": "node scripts/install-codex-plugin.mjs",
+    "install:all": "npm run build && npm run install:agy && npm run install:codex",
+    "mcp": "node dist/cli.js mcp"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "zod": "^3.25.32"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
