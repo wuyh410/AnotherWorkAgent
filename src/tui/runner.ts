@@ -33,7 +33,6 @@ export async function runTuiTaskWrapper(recordId: string, dataDir?: string): Pro
   const tuiSpec = adapter.buildTuiCommand({
     prompt,
     cwd,
-    sandboxMode: spec?.sandboxMode,
     model: spec?.model,
     sessionId,
     extraArgs: spec?.extraArgs,

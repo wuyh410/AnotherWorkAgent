@@ -7,9 +7,7 @@ import { z } from "zod";
 import { getAdapter, listRegisteredAgents } from "../adapters/registry.js";
 import { generateRecordId, SessionStore } from "../store.js";
 import { launchTuiWindow } from "../tui/launcher.js";
-import type { SandboxMode, SessionRecord } from "../types.js";
-
-const SandboxSchema = z.enum(["read-only", "workspace-write", "danger-full-access"]).optional();
+import type { SessionRecord } from "../types.js";
 
 function resolveCliEntryPath(): string {
   const thisFile = fileURLToPath(import.meta.url);
@@ -62,9 +60,6 @@ export function createMcpServer(dataDir?: string): McpServer {
         .optional()
         .describe("Optional external session/conversation ID to resume an existing session."),
       model: z.string().optional().describe("Optional model override for the target CLI."),
-      sandboxMode: SandboxSchema.describe(
-        "Optional sandbox policy ('read-only' | 'workspace-write' | 'danger-full-access')."
-      ),
       originAgent: z.string().optional().describe("Optional calling host agent name (e.g. 'agy', 'codex')."),
       originSessionId: z
         .string()
@@ -98,7 +93,6 @@ export function createMcpServer(dataDir?: string): McpServer {
       const runResult = await adapter.runHeadless({
         prompt: args.prompt,
         cwd,
-        sandboxMode: args.sandboxMode as SandboxMode | undefined,
         model: args.model,
         sessionId: args.sessionId,
         extraArgs: args.extraArgs,
@@ -120,6 +114,7 @@ export function createMcpServer(dataDir?: string): McpServer {
         updatedAt: now,
       });
 
+      const failed = runResult.timedOut || runResult.exitCode !== 0;
       return formatJsonResult({
         recordId: saved.id,
         agent: agentName,
@@ -127,7 +122,7 @@ export function createMcpServer(dataDir?: string): McpServer {
         exitCode: runResult.exitCode,
         timedOut: runResult.timedOut,
         output: runResult.lastMessage,
-        stderrTail: runResult.stderrRaw ? runResult.stderrRaw.slice(-1200) : "",
+        ...(failed && runResult.stderrRaw ? { stderrTail: runResult.stderrRaw.slice(-1200) } : {}),
       });
     }
   );
@@ -148,7 +143,6 @@ export function createMcpServer(dataDir?: string): McpServer {
         .optional()
         .describe("Optional external session/conversation ID to resume inside TUI."),
       model: z.string().optional(),
-      sandboxMode: SandboxSchema,
       originAgent: z.string().optional(),
       originSessionId: z.string().optional(),
       label: z.string().optional(),
@@ -185,7 +179,6 @@ export function createMcpServer(dataDir?: string): McpServer {
         prompt: args.prompt,
         sessionId: args.sessionId,
         model: args.model,
-        sandboxMode: args.sandboxMode as SandboxMode | undefined,
         extraArgs: args.extraArgs,
         originAgent: saved.originAgent,
         originSessionId: saved.originSessionId,

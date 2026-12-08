@@ -38,13 +38,12 @@ describe("parseCodexJsonl", () => {
 });
 
 describe("CodexAdapter CLI arg builders", () => {
-  it("builds headless exec and resume args using stdin '-'", () => {
+  it("builds headless exec and resume args using CLI defaults and stdin '-'", () => {
     const adapter = new CodexAdapter();
 
     const freshArgs = adapter.buildHeadlessArgs({
       prompt: "hello",
       cwd: "C:\\repo",
-      sandboxMode: "workspace-write",
       model: "gpt-5-codex",
       lastMessageFile: "C:\\tmp\\out.txt",
     });
@@ -54,8 +53,6 @@ describe("CodexAdapter CLI arg builders", () => {
       "--skip-git-repo-check",
       "-C",
       "C:\\repo",
-      "-s",
-      "workspace-write",
       "-m",
       "gpt-5-codex",
       "-o",
@@ -66,7 +63,6 @@ describe("CodexAdapter CLI arg builders", () => {
     const resumeArgs = adapter.buildHeadlessArgs({
       prompt: "fix failing test",
       cwd: "C:\\repo",
-      sandboxMode: "workspace-write",
       sessionId: "0194b1e0-1234-7abc-8def-0123456789ab",
       lastMessageFile: "C:\\tmp\\out2.txt",
     });
@@ -82,19 +78,17 @@ describe("CodexAdapter CLI arg builders", () => {
     ]);
   });
 
-  it("builds TUI launch and resume commands cleanly", () => {
+  it("builds TUI launch and resume commands using CLI defaults", () => {
     const adapter = new CodexAdapter();
 
     const freshTui = adapter.buildTuiCommand({
       prompt: "Investigate bug",
       cwd: "C:\\repo",
-      sandboxMode: "workspace-write",
     });
-    expect(freshTui.args).toEqual(["-C", "C:\\repo", "-s", "workspace-write", "Investigate bug"]);
+    expect(freshTui.args).toEqual(["-C", "C:\\repo", "Investigate bug"]);
 
     const resumeTui = adapter.buildTuiCommand({
       cwd: "C:\\repo",
-      sandboxMode: "workspace-write",
       sessionId: "0194b1e0-1234-7abc-8def-0123456789ab",
     });
     expect(resumeTui.args).toEqual([
@@ -102,8 +96,6 @@ describe("CodexAdapter CLI arg builders", () => {
       "--include-non-interactive",
       "-C",
       "C:\\repo",
-      "-s",
-      "workspace-write",
       "0194b1e0-1234-7abc-8def-0123456789ab",
     ]);
   });

@@ -38,8 +38,8 @@
 
 | 工具名 | 核心参数 | 返回内容 |
 | :--- | :--- | :--- |
-| `awa_run` | `agent`, `prompt`, `cwd`, `sessionId?`, `model?`, `sandboxMode?`, `originAgent?`, `originSessionId?`, `label?`, `extraArgs?`, `timeoutSeconds?` | `{ recordId, agent, sessionId, exitCode, timedOut, output, stderrTail }` |
-| `awa_tui` | `agent`, `cwd`, `prompt?`, `sessionId?`, `model?`, `sandboxMode?`, `originAgent?`, `originSessionId?`, `label?`, `extraArgs?` | `{ recordId, agent, resumingSessionId, originAgent, originSessionId, terminal }` |
+| `awa_run` | `agent`, `prompt`, `cwd`, `sessionId?`, `model?`, `originAgent?`, `originSessionId?`, `label?`, `extraArgs?`, `timeoutSeconds?` | `{ recordId, agent, sessionId, exitCode, timedOut, output, stderrTail? }` |
+| `awa_tui` | `agent`, `cwd`, `prompt?`, `sessionId?`, `model?`, `originAgent?`, `originSessionId?`, `label?`, `extraArgs?` | `{ recordId, agent, resumingSessionId, originAgent, originSessionId, terminal }` |
 | `awa_sessions` | `cwd?`, `agent?`, `limit?` | `{ availableAgents, dataDir, count, sessions[] }` |
 
 ---

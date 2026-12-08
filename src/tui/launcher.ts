@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export interface LaunchTuiOptions {
@@ -17,7 +18,25 @@ export interface LaunchTuiResult {
   commandPreview: string;
 }
 
-function commandExistsOnWindows(exe: string): string | undefined {
+/**
+ * On Windows, Store App Execution Aliases (like wt.exe and pwsh.exe in WindowsApps)
+ * are reparse points where fs.existsSync() returns false, while fs.lstatSync() succeeds.
+ */
+function existsOrReparsePoint(filePath: string): boolean {
+  try {
+    fs.lstatSync(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveWindowsExe(exe: string, knownFallbacks: string[] = []): string | undefined {
+  for (const candidate of knownFallbacks) {
+    if (candidate && existsOrReparsePoint(candidate)) {
+      return candidate;
+    }
+  }
   try {
     const out = execFileSync("where.exe", [exe], {
       encoding: "utf8",
@@ -28,7 +47,7 @@ function commandExistsOnWindows(exe: string): string | undefined {
       .split(/\r?\n/)
       .map((s) => s.trim())
       .find(Boolean);
-    return first && fs.existsSync(first) ? first : undefined;
+    return first && existsOrReparsePoint(first) ? first : undefined;
   } catch {
     return undefined;
   }
@@ -59,7 +78,12 @@ export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
   ];
 
   if (process.platform === "win32") {
-    const wtPath = commandExistsOnWindows("wt.exe");
+    const localAppData =
+      process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    const wtPath = resolveWindowsExe("wt.exe", [
+      path.join(localAppData, "Microsoft", "WindowsApps", "wt.exe"),
+    ]);
+
     if (wtPath) {
       const wtArgs = [
         "-w",
@@ -69,6 +93,7 @@ export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
         options.cwd,
         "--title",
         title,
+        "--",
         nodeBin,
         ...runnerArgs,
       ];
@@ -82,20 +107,22 @@ export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
       return {
         terminal: "windows-terminal",
         pid: child.pid,
-        commandPreview: `wt.exe ${wtArgs.join(" ")}`,
+        commandPreview: `"${wtPath}" ${wtArgs.join(" ")}`,
       };
     }
 
-    // Fallback: open a new console window via PowerShell Start-Process
-    const psBin = commandExistsOnWindows("pwsh.exe") || "powershell.exe";
+    // Fallback: open a visible console window via PowerShell Start-Process
+    const psBin =
+      resolveWindowsExe("pwsh.exe", [
+        path.join(localAppData, "Microsoft", "WindowsApps", "pwsh.exe"),
+      ]) || "powershell.exe";
     const escapedArgs = runnerArgs.map((a) => `'${a.replace(/'/g, "''")}'`).join(", ");
-    const psCmd = `Start-Process -FilePath '${nodeBin.replace(/'/g, "''")}' -ArgumentList @(${escapedArgs}) -WorkingDirectory '${options.cwd.replace(/'/g, "''")}'`;
+    const psCmd = `Start-Process -WindowStyle Normal -FilePath '${nodeBin.replace(/'/g, "''")}' -ArgumentList @(${escapedArgs}) -WorkingDirectory '${options.cwd.replace(/'/g, "''")}'`;
     const child = spawn(psBin, ["-NoProfile", "-Command", psCmd], {
       cwd: options.cwd,
       detached: true,
       stdio: "ignore",
       shell: false,
-      windowsHide: true,
     });
     child.unref();
     return {
@@ -139,11 +166,19 @@ end tell`;
     };
   }
 
-  // Linux desktop terminal fallback
   const linuxTerms: Array<{ bin: string; makeArgs: () => string[] }> = [
-    { bin: "gnome-terminal", makeArgs: () => ["--working-directory", options.cwd, "--", nodeBin, ...runnerArgs] },
-    { bin: "kitty", makeArgs: () => ["--directory", options.cwd, "--title", title, nodeBin, ...runnerArgs] },
-    { bin: "alacritty", makeArgs: () => ["--working-directory", options.cwd, "-t", title, "-e", nodeBin, ...runnerArgs] },
+    {
+      bin: "gnome-terminal",
+      makeArgs: () => ["--working-directory", options.cwd, "--", nodeBin, ...runnerArgs],
+    },
+    {
+      bin: "kitty",
+      makeArgs: () => ["--directory", options.cwd, "--title", title, nodeBin, ...runnerArgs],
+    },
+    {
+      bin: "alacritty",
+      makeArgs: () => ["--working-directory", options.cwd, "-t", title, "-e", nodeBin, ...runnerArgs],
+    },
     { bin: "x-terminal-emulator", makeArgs: () => ["-e", nodeBin, ...runnerArgs] },
   ];
 

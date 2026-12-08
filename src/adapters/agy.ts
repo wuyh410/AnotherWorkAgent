@@ -7,7 +7,6 @@ import type {
   CliAgentAdapter,
   HeadlessRunRequest,
   HeadlessRunResult,
-  SandboxMode,
   TuiCommandSpec,
 } from "../types.js";
 
@@ -38,35 +37,14 @@ export class AgyAdapter implements CliAgentAdapter {
     return "agy";
   }
 
-  private mapSandboxToMode(sandboxMode?: SandboxMode): string {
-    switch (sandboxMode) {
-      case "read-only":
-        return "plan";
-      case "danger-full-access":
-      case "workspace-write":
-      default:
-        return "auto";
-    }
-  }
-
   async runHeadless(req: HeadlessRunRequest): Promise<HeadlessRunResult> {
     const bin = this.resolveBinary();
-    const args: string[] = [
-      "-p",
-      req.prompt,
-      "--output-format",
-      "json",
-      "--mode",
-      this.mapSandboxToMode(req.sandboxMode),
-    ];
+    const args: string[] = ["-p", req.prompt, "--output-format", "json"];
     if (req.sessionId) {
       args.push("--resume", req.sessionId);
     }
     if (req.model) {
       args.push("--model", req.model);
-    }
-    if (req.sandboxMode !== "danger-full-access") {
-      args.push("--sandbox");
     }
     if (req.extraArgs?.length) {
       args.push(...req.extraArgs);
@@ -148,14 +126,13 @@ export class AgyAdapter implements CliAgentAdapter {
   buildTuiCommand(params: {
     prompt?: string;
     cwd: string;
-    sandboxMode?: SandboxMode;
     model?: string;
     sessionId?: string;
     extraArgs?: string[];
     promptFile?: string;
   }): TuiCommandSpec {
     const bin = this.resolveBinary();
-    const args: string[] = ["--mode", this.mapSandboxToMode(params.sandboxMode)];
+    const args: string[] = [];
     if (params.model) {
       args.push("--model", params.model);
     }

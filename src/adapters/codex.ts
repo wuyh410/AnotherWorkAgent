@@ -7,7 +7,6 @@ import type {
   CliAgentAdapter,
   HeadlessRunRequest,
   HeadlessRunResult,
-  SandboxMode,
   TuiCommandSpec,
 } from "../types.js";
 
@@ -212,7 +211,6 @@ export class CodexAdapter implements CliAgentAdapter {
   }
 
   buildHeadlessArgs(req: HeadlessRunRequest): string[] {
-    const sandboxMode: SandboxMode = req.sandboxMode ?? "workspace-write";
     const args: string[] = ["exec"];
 
     if (req.sessionId) {
@@ -230,7 +228,7 @@ export class CodexAdapter implements CliAgentAdapter {
       return args;
     }
 
-    args.push("--json", "--skip-git-repo-check", "-C", req.cwd, "-s", sandboxMode);
+    args.push("--json", "--skip-git-repo-check", "-C", req.cwd);
     if (req.model) {
       args.push("-m", req.model);
     }
@@ -326,14 +324,12 @@ export class CodexAdapter implements CliAgentAdapter {
   buildTuiCommand(params: {
     prompt?: string;
     cwd: string;
-    sandboxMode?: SandboxMode;
     model?: string;
     sessionId?: string;
     extraArgs?: string[];
     promptFile?: string;
   }): TuiCommandSpec {
     const bin = this.resolveBinary();
-    const sandboxMode: SandboxMode = params.sandboxMode ?? "workspace-write";
     const args: string[] = [];
 
     if (params.sessionId) {
@@ -341,7 +337,7 @@ export class CodexAdapter implements CliAgentAdapter {
       if (params.model) {
         args.push("-m", params.model);
       }
-      args.push("-C", params.cwd, "-s", sandboxMode);
+      args.push("-C", params.cwd);
       if (params.extraArgs?.length) {
         args.push(...params.extraArgs);
       }
@@ -350,7 +346,7 @@ export class CodexAdapter implements CliAgentAdapter {
         args.push(this.formatTuiPrompt(params.prompt, params.promptFile));
       }
     } else {
-      args.push("-C", params.cwd, "-s", sandboxMode);
+      args.push("-C", params.cwd);
       if (params.model) {
         args.push("-m", params.model);
       }

@@ -1,7 +1,5 @@
 export type AgentName = string;
 
-export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access";
-
 export interface AdapterMeta {
   name: AgentName;
   displayName: string;
@@ -28,7 +26,6 @@ export interface TuiLaunchSpec {
   prompt?: string;
   sessionId?: string;
   model?: string;
-  sandboxMode?: SandboxMode;
   extraArgs?: string[];
   originAgent?: AgentName;
   originSessionId?: string;
@@ -37,7 +34,6 @@ export interface TuiLaunchSpec {
 export interface HeadlessRunRequest {
   prompt: string;
   cwd: string;
-  sandboxMode?: SandboxMode;
   model?: string;
   sessionId?: string;
   timeoutMs?: number;
@@ -69,7 +65,6 @@ export interface CliAgentAdapter {
   buildTuiCommand(params: {
     prompt?: string;
     cwd: string;
-    sandboxMode?: SandboxMode;
     model?: string;
     sessionId?: string;
     extraArgs?: string[];
