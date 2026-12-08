@@ -1,7 +1,7 @@
 {
   "name": "another-work-agent",
-  "version": "0.3.0",
-  "description": "Bidirectional cross-CLI MCP relay and plugin suite for Antigravity (AGY) and Codex CLI (structured task briefs, autonomous verification, TUI handoff, and bidirectional explicit reviews).",
+  "version": "0.4.0",
+  "description": "Minimal extensible multi-CLI MCP relay and universal subagent plugin for Antigravity (AGY), Codex CLI, and future CLI agents.",
   "type": "module",
   "bin": {
     "awa": "./dist/cli.js"

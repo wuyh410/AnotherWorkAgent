@@ -118,7 +118,7 @@ fs.writeFileSync(
   "utf8"
 );
 
-// 2. Clean up previous loose skills & duplicate global MCP entry so the plugin is the single source of truth
+// 2. Clean up any legacy loose skills, old agent TOMLs, and duplicate global MCP entries
 for (const looseSkill of [
   "awa-delegate",
   "awa-handoff",
@@ -132,6 +132,10 @@ for (const looseSkill of [
   if (fs.existsSync(p)) {
     fs.rmSync(p, { recursive: true, force: true });
   }
+}
+const oldAgyAgent = path.join(targetAgentsDir, "agy.toml");
+if (fs.existsSync(oldAgyAgent)) {
+  fs.rmSync(oldAgyAgent, { force: true });
 }
 runCodexQuiet(codexBin, ["mcp", "remove", "another-work-agent-bridge"]);
 
@@ -149,7 +153,7 @@ execFileSync(codexBin, ["plugin", "add", "another-work-agent@another-work-agent"
   windowsHide: true,
 });
 
-// 4. Install native Codex custom subagent(s) into ~/.codex/agents/
+// 4. Install universal Codex custom subagent (awa.toml) into ~/.codex/agents/
 fs.mkdirSync(targetAgentsDir, { recursive: true });
 const installedAgents = [];
 if (fs.existsSync(srcAgentsDir)) {
@@ -162,7 +166,7 @@ if (fs.existsSync(srcAgentsDir)) {
 }
 
 console.log(`[install:codex] Staged local marketplace : ${marketplaceRoot}`);
-console.log(`[install:codex] Installed Codex plugin   : another-work-agent@another-work-agent`);
+console.log(`[install:codex] Installed Codex plugin   : another-work-agent@another-work-agent (v0.4)`);
 console.log(`[install:codex] Installed Codex subagent : ${installedAgents.join(", ")} -> ${targetAgentsDir}`);
 console.log(`[install:codex] Node runtime             : ${nodePath}`);
 console.log(`[install:codex] Bridge CLI               : ${distCliPath}`);

@@ -1,24 +1,23 @@
 # AnotherWorkAgent (`another-work-agent`)
 
-面向 **AGY ↔ Codex CLI** 的双向原生 Subagent 与 MCP 中继插件套件：
-- **严格用户显式控制**：3 条对称手动命令（AGY: `/awa-run`、`/awa-tui`、`/awa-review`；Codex: `$awa-run`、`$awa-tui`、`$awa-review`），均关闭模型隐式自触发。
-- **双向原生 Subagent**：
-  - AGY 插件内置原生 Subagent `codex`（[plugins/agy/agents/codex.md](plugins/agy/agents/codex.md)）
-  - Codex 插件内置原生 Subagent `agy`（[plugins/codex/agents/agy.toml](plugins/codex/agents/agy.toml) → `~/.codex/agents/agy.toml`）
-- **串行 & 并行分发**：串行默认共享工作区并复用同一对端会话；并行分发多个子 Agent 时强制按子任务创建独立 `git worktree` 隔离，整批跑完后汇总报告由用户确认合并。
-- **零自动越权**：无隐式 Hook、无 TUI 退出弹窗、无自动循环返工、无正则自动 `accepted` 改状态、多候选任务不静默猜测。
+极简、可扩展的多 CLI 中继服务与通用 Subagent 插件套件（v0.4）：
+- **3 个 MCP 原子工具**：`awa_run`、`awa_tui`、`awa_sessions`（无 Git/diff 依赖、无任务评审状态机，只做纯粹的 CLI 调度与会话索引）。
+- **1 个通用原生 Subagent（`awa`）**：AGY 侧 [plugins/agy/agents/awa.md](plugins/agy/agents/awa.md)，Codex 侧 [plugins/codex/agents/awa.toml](plugins/codex/agents/awa.toml)（部署到 `~/.codex/agents/awa.toml`），调用时通过 `agent` 参数指定目标 CLI，支持串行续跑和并行多开。
+- **2 条严格手动命令**：AGY 侧 `/awa-run`、`/awa-tui`；Codex 侧 `$awa-run`、`$awa-tui`（均关闭模型隐式触发）。
+- **开箱支持 `codex` 与 `agy`，面向未来扩展**：新增任何外部 CLI 只需添加一个 `src/adapters/<name>.ts` 并在 [registry.ts](src/adapters/registry.ts) 注册一行，两端插件无需改动。
 
-完整规格与状态流转见 [docs/SPEC.md](docs/SPEC.md)。
+完整设计见 [docs/SPEC.md](docs/SPEC.md)。
 
 ## 典型用法
 
-- **场景 1（AGY 做计划 → Codex Subagent 执行）**：
-  - 在 AGY 中 `/plan` 确认计划后输入：`开始执行计划，编码任务交由 codex /awa-run`（支持串行逐步推进，或显式要求并行分发多个 `codex` subagent）。
-- **场景 2（Codex 做计划 → AGY Subagent 执行）**：
-  - 在 Codex 中制定计划后输入：`按计划执行，任务交由 agy $awa-run`（支持串行或并行分发多个 `agy` subagent）。
-- **场景 3（TUI 移交 + 双向显式验收）**：
-  - 在 AGY 中输入：`/awa-tui 使用 codex tui 处理` → 在 Windows Terminal 的 Codex TUI 中交互开发；
-  - 完成后：在 Codex 中输入 `$awa-review 交给 agy 验收`（立刻呼叫原 AGY 会话验收并原样回显），或切回 AGY 输入 `/awa-review 从 codex 验收`。
+- **在 AGY 中调用 Codex 作为 Subagent**：
+  - `开始执行任务，编码任务交由 codex /awa-run`
+  - `并行分发多个 codex subagent 分别处理这几个模块 /awa-run`
+- **在 AGY 中唤起 Codex TUI 交接**：
+  - `/awa-tui 使用 codex tui 处理`
+- **在 Codex 中调用 AGY（或发回原 AGY 会话）**：
+  - `$awa-run agy 验收我刚做的改动`
+  - `$awa-tui agy 继续交互处理`
 
 ## 安装与部署
 
@@ -30,4 +29,4 @@ npm run install:agy
 npm run install:codex
 ```
 
-两端共用同一份本地中继任务目录 `~/.another-work-agent`（可用 `AWA_DATA_DIR` 覆盖）。
+两端共用同一份本地会话索引目录 `~/.another-work-agent`（可用 `AWA_DATA_DIR` 覆盖）。

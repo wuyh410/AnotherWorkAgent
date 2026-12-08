@@ -1,84 +1,60 @@
-# AnotherWorkAgent — 使用场景、功能与业务规格说明书（SPEC）
+# AnotherWorkAgent — 极简多 CLI 中继与通用 Subagent 规格说明书（SPEC v0.4）
 
-> 版本：v0.3（双向原生 Subagent + 严格显式命令控制）  
-> 核心形态：**共享 MCP 中继服务 + 双向原生自定义 Subagent + 3 条严格手动命令（`/awa-run` / `/awa-tui` / `/awa-review`）**
-
----
-
-## 一、核心使用场景（Why）
-
-**异构能力双向互补**：在同一个工程工作区里，让 AGY 与 Codex 各自发挥所长，且一切跨 CLI 调度完全由用户显式命令控制、尽量减少自动处理和决定：
-
-1. **AGY 做计划 → 原生 `codex` Subagent 执行（串行或并行）**：
-   - 用户在 AGY 中 `/plan` 产出实施方案后，显式触发 `/awa-run`（如 `"开始执行计划，编码任务交由 codex /awa-run"`）。
-   - AGY 通过原生自定义 Subagent `codex`（`plugins/agy/agents/codex.md`）按步串行执行或并行分发多个子 Agent；每步验证通过则推进，不通过立刻停止交由用户拍板。
-2. **Codex 做计划 → 原生 `agy` Subagent 执行（串行或并行）**：
-   - 用户在 Codex 中制定方案后，显式触发 `$awa-run`。
-   - Codex 通过原生自定义 Subagent `agy`（`~/.codex/agents/agy.toml`）按步串行执行或并行分发多个子 Agent，规则完全对称。
-3. **TUI 移交 + 双向显式验收**：
-   - 用户通过 `/awa-tui`（Codex 侧 `$awa-tui`）一键携带结构化任务单（或接管已有 `taskId` 会话）唤起对端 CLI 的 TUI 终端窗口，主端立即脱手。
-   - 完成后两端均可显式调用验收：
-     - 在 Codex CLI 中输入 `"$awa-review 交给 agy 验收"` → 中继调用 `agy --resume <originConversationId> -p` 立刻验收并原样回显 AGY 验收意见；
-     - 在 AGY 中输入 `"/awa-review 从 codex 验收"` → AGY 拉取任务单与实时 diff 在本端验收（反向亦然）。
+> 核心定位：**极薄、可扩展的多 CLI 中继 + 通用原生 Subagent 代理**  
+> 彻底去除 Git/diff 收集、任务评审状态机与模板负担，回归纯粹的跨 CLI 调用与 TUI 移交。
 
 ---
 
-## 二、核心设计约束（严格用户控制、零自动越权）
+## 一、核心架构
 
-1. **禁止模型隐式自触发**：
-   - **AGY 侧**：3 个 Skill 全部声明 `disable-model-invocation: true`，且 `rules/AGENTS.md` 设为严格负面约束——除非用户本轮显式调用 `/awa-run`、`/awa-tui`、`/awa-review`（或明确提出请求），模型不得主动调 `codex` subagent 或任何 `awa_*` MCP 工具。
-   - **Codex 侧**：3 个 Skill 全部配备 `agents/openai.yaml`（`policy.allow_implicit_invocation: false`）+ `SKILL.md` 的 `disable-model-invocation: true`，仅当用户显式输入 `$awa-run`、`$awa-tui`、`$awa-review`（或在 `/skills` 中选择）时生效。
-2. **零自动循环返工**：`awa_delegate_task` / `/awa-run` 不再维护自动返工重试循环。单步验证失败时立刻停下汇报详情，由用户决定下一步（继续 `/awa-run` 返工、切 `/awa-tui` 人工接管、或本端亲自修复）。
-3. **零正则自动改状态**：`awa_request_remote_review` 仅原样返回对端 CLI 的验收输出，绝不用正则猜测并自动将任务改为 `accepted`。
-4. **零静默猜测任务**：当 `/awa-review` 未指定 `taskId` 且工作区/会话存在超过 1 条未闭环的候选任务时，中继返回 `ambiguous: true` 与候选清单，由用户选择；仅当唯一命中 1 条候选任务时直接选中。
-5. **显式命令即刻派发**：用户已显式输入 `/awa-run` 或 `/awa-tui` 时直接按结构化任务单派发/唤起，不做多余的派前二次确认；返回结果中始终附上落盘的任务单路径。
-6. **跨工具统一状态目录**：默认统一读写 `~/.another-work-agent/`（支持 `AWA_DATA_DIR` 覆盖），两端实时共享同一份任务队列、批次信息与结构化任务单。
+```text
+  任意宿主（AGY / Codex）
+    ├── 2 条严格手动命令：/awa-run、/awa-tui（Codex 侧 $awa-run、$awa-tui）
+    ├── 1 个通用原生 Subagent：awa（AGY: agents/awa.md；Codex: ~/.codex/agents/awa.toml）
+    └── 共享 MCP 中继：another-work-agent-bridge（3 个原子工具）
+            ├── awa_run(agent, prompt, cwd, sessionId?, ...)
+            ├── awa_tui(agent, cwd, prompt?, sessionId?, ...)
+            └── awa_sessions(cwd?, agent?, limit?)
+                    │
+                    ▼
+        Adapter Registry (Map<string, CliAgentAdapter>)
+            ├── codex  -> src/adapters/codex.ts
+            ├── agy    -> src/adapters/agy.ts
+            └── 未来扩展 -> 新增 1 个 adapter 文件并在 registry.ts 注册即可
+```
+
+### 设计原则
+1. **无 Git / 无 diff / 无评审状态机**：宿主 Agent 本身就能查看文件、运行 `git diff` 和测试；中继层只负责可靠执行目标 CLI、透传 `prompt`/`sessionId`/`extraArgs` 并返回原始输出。
+2. **动态 `agent` 参数**：`agent` 为字符串并按 `AdapterRegistry` 动态解析，调用 `awa_sessions` 即可获取当前全部已注册的 `availableAgents`。未来扩展任何新 CLI Agent 时，AGY 与 Codex 两端插件和通用 `awa` Subagent 无需修改。
+3. **严格用户显式控制**：
+   - AGY 侧 2 条命令均设 `disable-model-invocation: true`，`rules/AGENTS.md` 禁止模型隐式调用 `awa` 或 `awa_*`。
+   - Codex 侧 2 条命令均设 `disable-model-invocation: true` + `agents/openai.yaml`（`allow_implicit_invocation: false`）。
+   - 失败绝不自动重试，交由用户决定下一步。
+4. **共享极薄会话索引**：统一存于 `~/.another-work-agent/sessions/`（支持 `AWA_DATA_DIR` 覆盖），只记录 `{ id, agent, cwd, sessionId, originAgent, originSessionId, label, lastMode, updatedAt }`，方便跨端续跑或 TUI 结束后回到原会话。
 
 ---
 
-## 三、双向原生 Subagent 与串/并行执行规则
+## 二、3 个 MCP 原子工具
 
-| 维度 | 串行执行（默认） | 并行分发多个子 Agent |
+| 工具名 | 核心参数 | 返回内容 |
 | :--- | :--- | :--- |
-| **工作区策略** | 共享当前工作区（`useWorktree: false`，基于 `baseCommit` 收集 diff） | **强制隔离**：每个并行子 Agent 必须 `useWorktree: true`（独占 `worktree` 与 `awa/<taskId>` 分支）；非 Git 目录拒绝并行写，自动退回串行 |
-| **会话策略** | 同计划前后依赖步骤复用同一个 Subagent 实例与同一个对端会话（Step 1 `awa_delegate_task`，Step 2+ `awa_resume_task`） | 每个子 Agent 独立 `taskId` 与独立对端会话，通过共同的 `batchId` 归组 |
-| **验证与推进** | 每完成一步，主端执行一轮验收（diff + `verificationCommands`）：**通过则推进下一步，不通过立刻停止** | **等本批全部跑完**（不强杀健康兄弟任务），逐项执行一轮验收后汇总 PASS/FAIL 表格停下汇报 |
-| **合并与返工** | 直接在当前工作区生效；失败项由用户决定返工/TUI/本端修 | **绝不自动 `git merge`**、绝不自动重试失败项；由用户决定先合入哪些通过分支以及如何处理失败项 |
+| `awa_run` | `agent`, `prompt`, `cwd`, `sessionId?`, `model?`, `sandboxMode?`, `originAgent?`, `originSessionId?`, `label?`, `extraArgs?`, `timeoutSeconds?` | `{ recordId, agent, sessionId, exitCode, timedOut, output, stderrTail }` |
+| `awa_tui` | `agent`, `cwd`, `prompt?`, `sessionId?`, `model?`, `sandboxMode?`, `originAgent?`, `originSessionId?`, `label?`, `extraArgs?` | `{ recordId, agent, resumingSessionId, originAgent, originSessionId, terminal }` |
+| `awa_sessions` | `cwd?`, `agent?`, `limit?` | `{ availableAgents, dataDir, count, sessions[] }` |
 
 ---
 
-## 四、结构化任务交接单（Structured Task Brief）
+## 三、2 条对称显式命令 & 通用 `awa` Subagent
 
-无论后台派单还是唤起 TUI，均自动沉淀结构化任务单并落盘到 `~/.another-work-agent/prompts/<taskId>.md`：
-- `title`：任务标题
-- `goal`（别名 `prompt`）：明确目标与交付物
-- `background`：主端已完成的调研结论与设计决策
-- `relevantFiles`：关键文件路径清单
-- `constraints`：约束与禁止触碰的边界
-- `acceptanceCriteria`：逐条可核对的验收标准
-- `verificationCommands`：验收需运行的构建/测试/lint 命令
-
----
-
-## 五、3 条双向对称显式命令
-
-| 命令（AGY / Codex） | 触发策略 | 职责 |
-| :--- | :--- | :--- |
-| `/awa-run` / `$awa-run` | 仅手动触发 | 派发单步任务或按计划通过原生对端 Subagent（`codex` / `agy`）串行或并行执行；单轮验收，过则推进，不过立刻停下交用户决策 |
-| `/awa-tui` / `$awa-tui` | 仅手动触发 | 立即携带结构化任务单（或接管已有 `taskId`）唤起对端 CLI 的 TUI 终端窗口并返回；TUI 退出时静默记录 session 与状态 |
-| `/awa-review` / `$awa-review` | 仅手动触发 | 双向显式验收：支持本端拉取验收（`从 codex 验收` / `从 agy 验收`）与远端呼叫对端验收（`交给 agy 验收` / `交给 codex 验收`）；多候选不猜测、远端不自动改 `accepted` |
-
----
-
-## 六、MCP 中继工具清单（`another-work-agent-bridge` v0.3）
-
-| 工具名 | 作用 |
+| 入口（AGY / Codex） | 作用 |
 | :--- | :--- |
-| `awa_delegate_task` | 非交互派发结构化任务单（支持 `useWorktree`、`batchId`、`stepTitle`），返回 `taskId`、`externalSessionId`、`handoffFile`、`worktreePath` 与实时 `diff` |
-| `awa_resume_task` | 向已有 `taskId` 对应会话续跑计划下一步（`stepTitle` + `prompt`）或发送显式返工反馈（`feedback`） |
-| `awa_handoff_tui` | 唤起对端 CLI 交互式 TUI 窗口（新建任务单或无缝接管已有 `taskId`） |
-| `awa_collect_review` | 拉取本端验收包；未传 `taskId` 且存在多个未闭环候选任务时返回 `ambiguous: true` + `candidates[]` |
-| `awa_request_remote_review` | 呼叫对端 CLI（默认绑定原 `originConversationId`）执行远端验收并原样返回输出，不自动改 `accepted`；未传 `taskId` 且非 `standalone` 时同样做歧义保护 |
-| `awa_complete_task` | 显式记录最终结论（`accepted` / `rejected` / `cancelled`）与验收备注 |
-| `awa_submit_for_review` | 显式将任务标记为 `ready_for_review` 并附上备注 |
-| `awa_list_tasks` | 按 `conversationId`、`cwd`、`batchId`、`status`、`target` 查询共享任务库 |
+| `/awa-run` / `$awa-run` | 通过通用原生 `awa` Subagent 调用指定 `agent`（串行续跑 `sessionId`、并行多开多个 `awa` Subagent、或向原会话 `originSessionId` 发送后续/验收指令） |
+| `/awa-tui` / `$awa-tui` | 立即唤起指定 `agent` 的交互式 TUI 终端窗口（全新任务或按 `sessionId` 接管），退出时静默记录新 `sessionId` |
+
+---
+
+## 四、扩展新的 CLI 适配器
+
+只需两步即可接入任意新的 CLI Agent：
+1. 在 `src/adapters/<name>.ts` 实现 `CliAgentAdapter` 接口（`meta`、`resolveBinary()`、`runHeadless()`、`buildTuiCommand()`，以及可选的会话 ID 探测方法）。
+2. 在 `src/adapters/registry.ts` 中调用 `registerAdapter(new YourAdapter())`。

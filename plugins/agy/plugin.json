@@ -1,12 +1,12 @@
 {
   "name": "another-work-agent",
-  "displayName": "Another Work Agent (CLI Bridge)",
-  "version": "0.3.0",
+  "displayName": "Another Work Agent (CLI Relay)",
+  "version": "0.4.0",
   "logo": "assets/logo.svg",
-  "description": "Bidirectional MCP relay, native codex custom subagent, and 3 manual-only slash commands (/awa-run, /awa-tui, /awa-review) for strictly user-controlled AGY ↔ Codex collaboration.",
+  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and 2 manual-only slash commands (/awa-run, /awa-tui) to invoke external CLI agents (starting with Codex CLI).",
   "suggestedPrompts": [
-    "开始执行计划，编码任务交由 codex /awa-run",
+    "开始执行任务，编码任务交由 codex /awa-run",
     "/awa-tui 使用 codex tui 处理",
-    "/awa-review 从 codex 验收"
+    "并行分发多个 codex subagent 处理独立模块 /awa-run"
   ]
 }

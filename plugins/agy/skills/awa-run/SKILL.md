@@ -1,28 +1,23 @@
 ---
 name: awa-run
-description: Manually execute a coding task or multi-step implementation plan by delegating coding steps to the native codex subagent (serially reusing one session, or in parallel with isolated git worktrees), verifying each step once, advancing on pass, and stopping immediately on failure for user decision.
+description: Manually invoke a registered external CLI agent (e.g. codex, or any other registered agent) via the universal native awa subagent, serially or in parallel.
 disable-model-invocation: true
 ---
 
-# `/awa-run` — Manual Execution via Native `codex` Subagent
+# `/awa-run` — Manual External CLI Subagent Execution
 
 Triggered **only** by explicit user `/awa-run` invocation. Dispatch immediately without asking for a redundant pre-dispatch confirmation.
 
-## Choose Execution Mode
+## Procedure
 
-- **Single task / Explicit rework**:
-  - If the user references an existing `taskId` (rework/follow-up), send a follow-up to the existing `codex` subagent (or call `awa_resume_task`) with the user's feedback, then perform **one** verification pass and stop.
-  - Otherwise, dispatch a single `codex` subagent (`invoke_subagent(TypeName="codex", Role="Codex Coder", ...)`).
-- **Serial multi-step plan (default when executing a plan)**:
-  - Keep `useWorktree: false` (shared workspace).
-  - Step 1: Call `invoke_subagent(TypeName="codex", Role="Codex Coder", Prompt=...)` passing `originConversationId`, `cwd`, and the full Structured Task Brief (`title`, `stepTitle`, `goal`, `background`, `relevantFiles`, `constraints`, `acceptanceCriteria`, `verificationCommands`).
-  - Step 2+: Reuse the **same** `codex` subagent via `send_message` with the returned `taskId` + next `stepTitle` + step instructions so Codex reuses the same session (`awa_resume_task`).
-  - **Verification & pacing**: After each step returns, perform **one** verification pass (inspect diff + run `verificationCommands` + check `acceptanceCriteria`).
-    - **PASS** → advance to the next step of the plan.
-    - **FAIL** → **STOP immediately (zero auto-retry!)**. Report exact findings, `taskId`, `externalSessionId`, and `handoffFile`, and let the user decide: (1) send rework via `/awa-run`, (2) take over interactively in Codex via `/awa-tui`, or (3) let AGY fix locally.
-- **Parallel multi-subagent fan-out** (when the user explicitly requests parallel execution or plan steps touch independent files/modules):
-  - Generate a shared `batchId` (e.g., `batch-<timestamp>`).
-  - **Mandatory worktree isolation**: Set `useWorktree: true` on EVERY parallel `codex` subagent call. If the workspace is not a Git repository, do **not** run parallel writes — inform the user and fall back to serial execution.
-  - Spawn all N `codex` subagents in parallel (`invoke_subagent(TypeName="codex", Role="Codex Worker 1", ...)` ... `N`), then wait for **all N** to complete (never kill healthy siblings if one fails).
-  - Run **one** verification pass inside each subagent's `worktreePath`.
-  - Present a consolidated PASS/FAIL table (`taskId`, `stepTitle`, `status`, `worktreeBranch`, `worktreePath`, `externalSessionId`, verification summary) and **STOP** — never auto-merge worktrees and never auto-retry failed tasks. Let the user decide which passing branches to merge and how to handle any failed items.
+1. **Resolve Target `agent`**:
+   - Extract the requested target CLI `agent` from the user's message (default `"codex"` if unspecified; call `awa_sessions` if you need to inspect registered agents or look up a previous `sessionId` / `originSessionId`).
+2. **Dispatch via Universal `awa` Subagent**:
+   - **Single task / Serial steps**:
+     - Invoke `invoke_subagent(TypeName="awa", Role="CLI Agent (<agent>)", Prompt=...)` passing `agent`, `cwd`, `originAgent: "agy"`, `originSessionId` (your current `Conversation ID`), clear task `prompt`, and `sessionId` if continuing a prior session.
+     - For sequential multi-step plan execution, reuse the **same** `awa` subagent via `send_message` with the returned `sessionId` so the external CLI keeps its session context.
+   - **Parallel fan-out (multiple subagents)**:
+     - Spawn multiple `awa` subagents in parallel (`invoke_subagent(TypeName="awa", Role="CLI Agent (<agent>) #1", Workspace="share", ...)` when parallel file edits are needed, or `Workspace="inherit"` for read-only tasks), wait for all of them to finish, and summarize each result.
+3. **Report & Stop**:
+   - Inspect/verify the workspace using your own normal tools if the user asked for verification or plan step checks.
+   - **Never auto-retry** on failure — report `agent`, `sessionId`, `output`, and any errors clearly and let the user decide next steps.

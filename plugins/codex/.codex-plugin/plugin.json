@@ -1,7 +1,7 @@
 {
   "name": "another-work-agent",
-  "version": "0.3.0",
-  "description": "Bidirectional MCP relay, native agy custom subagent, and 3 manual-only skills ($awa-run, $awa-tui, $awa-review) for strictly user-controlled Codex ↔ AGY collaboration.",
+  "version": "0.4.0",
+  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and 2 manual-only skills ($awa-run, $awa-tui) to invoke external CLI agents (starting with Antigravity AGY CLI).",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "keywords": [
@@ -9,13 +9,12 @@
     "agy",
     "subagent",
     "mcp-relay",
-    "code-review",
     "handoff"
   ],
   "interface": {
     "displayName": "Another Work Agent",
-    "shortDescription": "Bidirectional Codex ↔ AGY subagent & review bridge",
-    "longDescription": "Delegate structured tasks or multi-step plans between Codex CLI and Antigravity (AGY) CLI via native subagents (serial or parallel worktree fan-out), launch interactive TUI handoffs, and run explicit bidirectional reviews.",
+    "shortDescription": "Minimal extensible multi-CLI subagent & TUI relay",
+    "longDescription": "Invoke any registered external CLI coding agent (such as Antigravity AGY CLI) as a native subagent (serial or parallel) or launch its interactive TUI window on demand.",
     "developerName": "AnotherWorkAgent",
     "category": "Developer Tools",
     "capabilities": [
@@ -24,7 +23,7 @@
       "Write"
     ],
     "defaultPrompt": [
-      "$awa-review 交给 agy 验收"
+      "$awa-run agy 验收我刚做的改动"
     ],
     "brandColor": "#4F46E5",
     "logo": "./assets/awa-logo.svg",

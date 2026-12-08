@@ -22,11 +22,13 @@ if (!fs.existsSync(distCliPath)) {
 fs.mkdirSync(targetPluginDir, { recursive: true });
 const staleEntries = [
   path.join(targetPluginDir, "hooks.json"),
+  path.join(targetPluginDir, "agents", "codex.md"),
   path.join(targetPluginDir, "skills", "codex-subagent"),
   path.join(targetPluginDir, "skills", "codex-handoff"),
   path.join(targetPluginDir, "skills", "awa-delegate"),
   path.join(targetPluginDir, "skills", "awa-handoff"),
   path.join(targetPluginDir, "skills", "awa-request-review"),
+  path.join(targetPluginDir, "skills", "awa-review"),
   path.join(targetPluginDir, "skills", "awa-status"),
 ];
 for (const stale of staleEntries) {
@@ -50,7 +52,6 @@ function copyDirRecursive(src, dst) {
 
 copyDirRecursive(srcPluginDir, targetPluginDir);
 
-// Render resolved mcp_config.json with absolute node + dist/cli.js paths
 const mcpConfig = {
   mcpServers: {
     "another-work-agent-bridge": {
@@ -66,7 +67,7 @@ fs.writeFileSync(
 );
 
 console.log(
-  `[install:agy] Installed AGY plugin (v0.3: native codex subagent + 3 manual /awa-* skills) to: ${targetPluginDir}`
+  `[install:agy] Installed AGY plugin (v0.4: universal awa subagent + /awa-run, /awa-tui) to: ${targetPluginDir}`
 );
 console.log(`[install:agy] Node runtime : ${nodePath}`);
 console.log(`[install:agy] Bridge CLI   : ${distCliPath}`);

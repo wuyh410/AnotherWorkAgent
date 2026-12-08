@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  AdapterMeta,
   CliAgentAdapter,
   HeadlessRunRequest,
   HeadlessRunResult,
@@ -71,7 +72,6 @@ export function parseCodexJsonl(rawStdout: string): ParsedCodexOutput {
     }
     eventsCount += 1;
 
-    // Extract thread_id / session_id from any event carrying it
     if (!sessionId) {
       const candidates = [
         obj.thread_id,
@@ -92,7 +92,6 @@ export function parseCodexJsonl(rawStdout: string): ParsedCodexOutput {
     const eventType = typeof obj.type === "string" ? obj.type : "";
     const item = asRecord(obj.item);
 
-    // Codex CLI JSONL: {"type":"item.completed","item":{"type":"agent_message","text":"..."}}
     if (
       item &&
       (item.type === "agent_message" || item.type === "assistant_message" || item.type === "message")
@@ -148,8 +147,7 @@ function listSessionFilesRecursive(dir: string, out: Map<string, number>): void 
       listSessionFilesRecursive(full, out);
     } else if (entry.isFile() && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".json"))) {
       try {
-        const stat = fs.statSync(full);
-        out.set(full, stat.mtimeMs);
+        out.set(full, fs.statSync(full).mtimeMs);
       } catch {
         // ignore transient file errors
       }
@@ -182,7 +180,11 @@ export function extractSessionIdFromFilePath(filePath: string): string | undefin
 }
 
 export class CodexAdapter implements CliAgentAdapter {
-  readonly name = "codex" as const;
+  readonly meta: AdapterMeta = {
+    name: "codex",
+    displayName: "OpenAI Codex CLI",
+    description: "OpenAI Codex CLI (codex exec / resume / interactive TUI).",
+  };
 
   resolveBinary(): string {
     if (process.env.AWA_CODEX_BIN && process.env.AWA_CODEX_BIN.trim().length > 0) {
@@ -210,11 +212,11 @@ export class CodexAdapter implements CliAgentAdapter {
   }
 
   buildHeadlessArgs(req: HeadlessRunRequest): string[] {
+    const sandboxMode: SandboxMode = req.sandboxMode ?? "workspace-write";
     const args: string[] = ["exec"];
 
     if (req.sessionId) {
-      args.push("resume");
-      args.push("--json", "--skip-git-repo-check");
+      args.push("resume", "--json", "--skip-git-repo-check");
       if (req.model) {
         args.push("-m", req.model);
       }
@@ -224,12 +226,11 @@ export class CodexAdapter implements CliAgentAdapter {
       if (req.extraArgs?.length) {
         args.push(...req.extraArgs);
       }
-      // Pass "-" so prompt is delivered safely via stdin without Windows quoting issues
       args.push(req.sessionId, "-");
       return args;
     }
 
-    args.push("--json", "--skip-git-repo-check", "-C", req.cwd, "-s", req.sandboxMode);
+    args.push("--json", "--skip-git-repo-check", "-C", req.cwd, "-s", sandboxMode);
     if (req.model) {
       args.push("-m", req.model);
     }
@@ -239,7 +240,6 @@ export class CodexAdapter implements CliAgentAdapter {
     if (req.extraArgs?.length) {
       args.push(...req.extraArgs);
     }
-    // "-" reads prompt from stdin
     args.push("-");
     return args;
   }
@@ -294,7 +294,7 @@ export class CodexAdapter implements CliAgentAdapter {
           try {
             lastMessage = fs.readFileSync(req.lastMessageFile, "utf8").trim();
           } catch {
-            // fallback to parsed JSONL messages
+            // fallback to parsed JSONL
           }
         }
         if (!lastMessage && parsed.agentMessages.length > 0) {
@@ -326,12 +326,14 @@ export class CodexAdapter implements CliAgentAdapter {
   buildTuiCommand(params: {
     prompt?: string;
     cwd: string;
-    sandboxMode: SandboxMode;
+    sandboxMode?: SandboxMode;
     model?: string;
     sessionId?: string;
-    handoffFile?: string;
+    extraArgs?: string[];
+    promptFile?: string;
   }): TuiCommandSpec {
     const bin = this.resolveBinary();
+    const sandboxMode: SandboxMode = params.sandboxMode ?? "workspace-write";
     const args: string[] = [];
 
     if (params.sessionId) {
@@ -339,31 +341,33 @@ export class CodexAdapter implements CliAgentAdapter {
       if (params.model) {
         args.push("-m", params.model);
       }
-      args.push("-C", params.cwd, "-s", params.sandboxMode);
+      args.push("-C", params.cwd, "-s", sandboxMode);
+      if (params.extraArgs?.length) {
+        args.push(...params.extraArgs);
+      }
       args.push(params.sessionId);
       if (params.prompt && params.prompt.trim().length > 0) {
-        args.push(this.formatTuiInitialPrompt(params.prompt, params.handoffFile));
+        args.push(this.formatTuiPrompt(params.prompt, params.promptFile));
       }
     } else {
-      args.push("-C", params.cwd, "-s", params.sandboxMode);
+      args.push("-C", params.cwd, "-s", sandboxMode);
       if (params.model) {
         args.push("-m", params.model);
       }
+      if (params.extraArgs?.length) {
+        args.push(...params.extraArgs);
+      }
       if (params.prompt && params.prompt.trim().length > 0) {
-        args.push(this.formatTuiInitialPrompt(params.prompt, params.handoffFile));
+        args.push(this.formatTuiPrompt(params.prompt, params.promptFile));
       }
     }
 
-    return {
-      command: bin,
-      args,
-      cwd: params.cwd,
-    };
+    return { command: bin, args, cwd: params.cwd };
   }
 
-  private formatTuiInitialPrompt(prompt: string, handoffFile?: string): string {
-    if (handoffFile && prompt.length > 1200) {
-      return `Please read the full task handoff brief at "${handoffFile}" and proceed with the task. Summary: ${prompt.slice(0, 300).replace(/\s+/g, " ")}...`;
+  private formatTuiPrompt(prompt: string, promptFile?: string): string {
+    if (promptFile && prompt.length > 1200) {
+      return `Read the full instructions in "${promptFile}" and proceed. Summary: ${prompt.slice(0, 300).replace(/\s+/g, " ")}...`;
     }
     return prompt;
   }
@@ -375,13 +379,13 @@ export class CodexAdapter implements CliAgentAdapter {
   }
 
   async detectNewSessionId(beforeSnapshot: unknown): Promise<string | undefined> {
-    const before = beforeSnapshot instanceof Map ? (beforeSnapshot as Map<string, number>) : new Map<string, number>();
+    const before =
+      beforeSnapshot instanceof Map ? (beforeSnapshot as Map<string, number>) : new Map<string, number>();
     const after = new Map<string, number>();
     listSessionFilesRecursive(getCodexSessionsDir(), after);
 
     let newestFile: string | undefined;
     let newestMtime = -1;
-
     for (const [filePath, mtime] of after.entries()) {
       const prev = before.get(filePath);
       if (prev === undefined || mtime > prev) {
@@ -391,10 +395,6 @@ export class CodexAdapter implements CliAgentAdapter {
         }
       }
     }
-
-    if (!newestFile) {
-      return undefined;
-    }
-    return extractSessionIdFromFilePath(newestFile);
+    return newestFile ? extractSessionIdFromFilePath(newestFile) : undefined;
   }
 }

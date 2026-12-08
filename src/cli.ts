@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { collectGitDiff } from "./git-diff.js";
+import { listRegisteredAgents } from "./adapters/registry.js";
 import { startMcpServer } from "./mcp/server.js";
-import { TaskStore } from "./store.js";
+import { SessionStore } from "./store.js";
 import { runTuiTaskWrapper } from "./tui/runner.js";
 
 function parseFlag(args: string[], flag: string): string | undefined {
@@ -24,58 +24,27 @@ async function main(): Promise<void> {
     }
 
     case "tui-run": {
-      const taskId = argv[1];
-      if (!taskId) {
-        console.error("Usage: awa tui-run <taskId> [--data-dir <dir>]");
+      const recordId = argv[1];
+      if (!recordId) {
+        console.error("Usage: awa tui-run <recordId> [--data-dir <dir>]");
         process.exit(1);
       }
-      const code = await runTuiTaskWrapper(taskId, dataDir);
+      const code = await runTuiTaskWrapper(recordId, dataDir);
       process.exit(code);
     }
 
-    case "return": {
-      const taskId = argv[1] || process.env.AWA_TASK_ID;
-      if (!taskId) {
-        console.error("Usage: awa return <taskId> [--note <message>] [--data-dir <dir>]");
-        process.exit(1);
-      }
-      const note =
-        parseFlag(argv, "--note") ||
-        argv
-          .slice(2)
-          .filter((a) => !a.startsWith("--"))
-          .join(" ");
-      const store = new TaskStore(dataDir);
-      const task = store.get(taskId);
-      if (!task) {
-        console.error(`Task not found: ${taskId}`);
-        process.exit(1);
-      }
-      const diff = collectGitDiff(task.executionCwd || task.cwd, task.baseCommit, 2000);
-      store.update(taskId, (cur) => ({
-        ...cur,
-        status: "ready_for_review",
-        handbackNote: note || cur.handbackNote,
-        lastSummary:
-          note ||
-          (diff.isGitRepo
-            ? `Returned for review (${diff.modifiedFiles.length} modified, ${diff.untrackedFiles.length} untracked).`
-            : "Returned for review."),
-      }));
-      console.log(`Task ${taskId} marked as ready_for_review.`);
-      return;
-    }
-
-    case "status": {
-      const store = new TaskStore(dataDir);
-      const tasks = store.list({ limit: 20 });
-      if (tasks.length === 0) {
-        console.log(`No tasks recorded in ${store.rootDir}.`);
+    case "sessions": {
+      const store = new SessionStore(dataDir);
+      const agents = listRegisteredAgents().map((a) => a.name);
+      console.log(`Available agents: ${agents.join(", ")}`);
+      const sessions = store.list({ limit: 20 });
+      if (sessions.length === 0) {
+        console.log(`No sessions recorded in ${store.rootDir}.`);
         return;
       }
-      for (const t of tasks) {
+      for (const s of sessions) {
         console.log(
-          `${t.taskId} | ${t.origin.agent}->${t.target} | ${t.mode} | ${t.status} | session=${t.externalSessionId || "-"} | ${t.executionCwd || t.cwd}`
+          `${s.id} | ${s.agent} | ${s.lastMode} | session=${s.sessionId || "-"} | origin=${s.originAgent || "-"}:${s.originSessionId || "-"} | ${s.cwd}`
         );
       }
       return;
@@ -88,9 +57,8 @@ async function main(): Promise<void> {
           "",
           "Commands:",
           "  awa mcp [--data-dir <dir>]               Start the shared MCP relay server (stdio)",
-          "  awa tui-run <taskId> [--data-dir <dir>]  Run the silent TUI handoff session wrapper",
-          "  awa return <taskId> [--note <text>]      Mark a task ready for acceptance review",
-          "  awa status [--data-dir <dir>]            List recent cross-CLI tasks",
+          "  awa tui-run <recordId> [--data-dir <dir>] Run a silent TUI launch wrapper",
+          "  awa sessions [--data-dir <dir>]          List registered agents and recent sessions",
         ].join("\n")
       );
       process.exit(subcommand ? 1 : 0);

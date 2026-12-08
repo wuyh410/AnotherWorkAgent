@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  AdapterMeta,
   CliAgentAdapter,
   HeadlessRunRequest,
   HeadlessRunResult,
@@ -12,11 +13,12 @@ import type {
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
-/**
- * AGY CLI adapter (Phase 2 ready: enables Codex -> AGY delegation using the exact same bridge).
- */
 export class AgyAdapter implements CliAgentAdapter {
-  readonly name = "agy" as const;
+  readonly meta: AdapterMeta = {
+    name: "agy",
+    displayName: "Google Antigravity CLI",
+    description: "Antigravity CLI (agy -p --output-format json / --resume / -i interactive TUI).",
+  };
 
   resolveBinary(): string {
     if (process.env.AWA_AGY_BIN && process.env.AWA_AGY_BIN.trim().length > 0) {
@@ -36,13 +38,13 @@ export class AgyAdapter implements CliAgentAdapter {
     return "agy";
   }
 
-  private mapSandboxToMode(sandboxMode: SandboxMode): string {
+  private mapSandboxToMode(sandboxMode?: SandboxMode): string {
     switch (sandboxMode) {
       case "read-only":
         return "plan";
-      case "workspace-write":
-        return "auto";
       case "danger-full-access":
+      case "workspace-write":
+      default:
         return "auto";
     }
   }
@@ -146,10 +148,11 @@ export class AgyAdapter implements CliAgentAdapter {
   buildTuiCommand(params: {
     prompt?: string;
     cwd: string;
-    sandboxMode: SandboxMode;
+    sandboxMode?: SandboxMode;
     model?: string;
     sessionId?: string;
-    handoffFile?: string;
+    extraArgs?: string[];
+    promptFile?: string;
   }): TuiCommandSpec {
     const bin = this.resolveBinary();
     const args: string[] = ["--mode", this.mapSandboxToMode(params.sandboxMode)];
@@ -159,10 +162,13 @@ export class AgyAdapter implements CliAgentAdapter {
     if (params.sessionId) {
       args.push("--resume", params.sessionId);
     }
+    if (params.extraArgs?.length) {
+      args.push(...params.extraArgs);
+    }
     if (params.prompt && params.prompt.trim().length > 0) {
       const text =
-        params.handoffFile && params.prompt.length > 1200
-          ? `Read task handoff brief at "${params.handoffFile}" and continue.`
+        params.promptFile && params.prompt.length > 1200
+          ? `Read the full instructions in "${params.promptFile}" and proceed.`
           : params.prompt;
       args.push("-i", text);
     }
