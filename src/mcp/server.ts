@@ -1,18 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { getAdapter, listRegisteredAgents } from "../adapters/registry.js";
+import { getPackageInfo } from "../config.js";
+import { RunTracker } from "../runs.js";
 import { generateRecordId, SessionStore } from "../store.js";
 import { launchTuiWindow } from "../tui/launcher.js";
 import type { SessionRecord } from "../types.js";
-
-function resolveCliEntryPath(): string {
-  const thisFile = fileURLToPath(import.meta.url);
-  return path.resolve(path.dirname(thisFile), "..", "cli.js");
-}
+import { ensureUiDaemon, getUiDaemonStatus, stopUiDaemon } from "../ui/daemon.js";
 
 function ensureDirExists(dirPath: string): string {
   const resolved = path.resolve(dirPath);
@@ -37,11 +34,13 @@ function formatJsonResult(payload: unknown): {
 
 export function createMcpServer(dataDir?: string): McpServer {
   const store = new SessionStore(dataDir);
-  const cliEntryPath = resolveCliEntryPath();
+  const runTracker = new RunTracker(store.rootDir);
+  const pkg = getPackageInfo();
+  const cliEntryPath = pkg.cliPath;
 
   const server = new McpServer({
     name: "another-work-agent-bridge",
-    version: "0.4.0",
+    version: pkg.version,
   });
 
   // 1. Run or continue any registered external CLI agent headlessly
@@ -89,16 +88,37 @@ export function createMcpServer(dataDir?: string): McpServer {
         : undefined;
       const recordId = existing?.id || generateRecordId(agentName);
       const lastMessageFile = path.join(store.tmpDir, `last-${recordId}-${Date.now()}.txt`);
-
-      const runResult = await adapter.runHeadless({
-        prompt: args.prompt,
+      const runRecord = runTracker.start({
+        mode: "run",
+        agent: agentName,
+        originAgent: args.originAgent || existing?.originAgent,
+        sessionId: args.sessionId || existing?.sessionId,
         cwd,
-        model: args.model,
-        sessionId: args.sessionId,
-        extraArgs: args.extraArgs,
-        timeoutMs: args.timeoutSeconds ? args.timeoutSeconds * 1000 : undefined,
-        lastMessageFile,
+        summary: args.label || args.prompt,
       });
+
+      let runResult;
+      try {
+        runResult = await adapter.runHeadless({
+          prompt: args.prompt,
+          cwd,
+          model: args.model,
+          sessionId: args.sessionId,
+          extraArgs: args.extraArgs,
+          timeoutMs: args.timeoutSeconds ? args.timeoutSeconds * 1000 : undefined,
+          lastMessageFile,
+          onSpawn: (pid) => {
+            runTracker.setPid(runRecord.id, pid);
+          },
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        runTracker.finish(runRecord.id, {
+          status: "failed",
+          outputSummary: msg,
+        });
+        throw err;
+      }
 
       const now = new Date().toISOString();
       const saved = store.save({
@@ -115,6 +135,12 @@ export function createMcpServer(dataDir?: string): McpServer {
       });
 
       const failed = runResult.timedOut || runResult.exitCode !== 0;
+      runTracker.finish(runRecord.id, {
+        status: runResult.timedOut ? "timed_out" : runResult.exitCode === 0 ? "done" : "failed",
+        exitCode: runResult.exitCode,
+        sessionId: saved.sessionId,
+        outputSummary: runResult.lastMessage || runResult.stderrRaw,
+      });
       return formatJsonResult({
         recordId: saved.id,
         agent: agentName,
@@ -172,8 +198,18 @@ export function createMcpServer(dataDir?: string): McpServer {
         updatedAt: now,
       });
 
+      const runRecord = runTracker.start({
+        mode: "tui",
+        agent: agentName,
+        originAgent: saved.originAgent,
+        sessionId: saved.sessionId,
+        cwd,
+        summary: saved.label || `${agentName} TUI`,
+      });
+
       store.writeTuiLaunchSpec({
         recordId: saved.id,
+        runId: runRecord.id,
         agent: agentName,
         cwd,
         prompt: args.prompt,
@@ -184,13 +220,23 @@ export function createMcpServer(dataDir?: string): McpServer {
         originSessionId: saved.originSessionId,
       });
 
-      const launch = launchTuiWindow({
-        taskId: saved.id,
-        target: agentName,
-        cwd,
-        dataDir: store.rootDir,
-        cliEntryPath,
-      });
+      let launch;
+      try {
+        launch = launchTuiWindow({
+          taskId: saved.id,
+          target: agentName,
+          cwd,
+          dataDir: store.rootDir,
+          cliEntryPath,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        runTracker.finish(runRecord.id, {
+          status: "failed",
+          outputSummary: msg,
+        });
+        throw err;
+      }
 
       return formatJsonResult({
         recordId: saved.id,
@@ -224,6 +270,78 @@ export function createMcpServer(dataDir?: string): McpServer {
         dataDir: store.rootDir,
         count: sessions.length,
         sessions,
+      });
+    }
+  );
+
+  // 4. Open, inspect, or stop the single-instance background Web console
+  server.tool(
+    "awa_ui",
+    "Open, check status of, or stop the local single-instance AnotherWorkAgent Web console (shows background running agents, plugin management, and settings).",
+    {
+      action: z
+        .enum(["open", "status", "stop"])
+        .optional()
+        .describe('Action to perform: "open" (default), "status", or "stop".'),
+      openBrowser: z
+        .boolean()
+        .optional()
+        .describe("Whether to open the local URL in the default browser when action is 'open' (default: true)."),
+    },
+    async (args) => {
+      const action = args.action ?? "open";
+      const runs = runTracker.list(30);
+      const activeRuns = runs
+        .filter((r) => r.status === "running")
+        .map((r) => ({
+          id: r.id,
+          mode: r.mode,
+          agent: r.agent,
+          originAgent: r.originAgent || null,
+          cwd: r.cwd,
+          summary: r.summary,
+          startedAt: r.startedAt,
+        }));
+
+      if (action === "stop") {
+        const stopped = await stopUiDaemon(store.rootDir);
+        return formatJsonResult({
+          action: "stop",
+          stopped: stopped.stopped,
+          pid: stopped.pid ?? null,
+          reason: stopped.reason ?? null,
+          activeRunsCount: activeRuns.length,
+        });
+      }
+
+      if (action === "status") {
+        const daemon = await getUiDaemonStatus(store.rootDir);
+        return formatJsonResult({
+          action: "status",
+          running: Boolean(daemon),
+          url: daemon?.url ?? null,
+          port: daemon?.port ?? null,
+          pid: daemon?.pid ?? null,
+          activeRunsCount: activeRuns.length,
+          activeRuns,
+        });
+      }
+
+      const daemon = await ensureUiDaemon({
+        dataDir: store.rootDir,
+        openBrowser: args.openBrowser ?? true,
+      });
+
+      return formatJsonResult({
+        action: "open",
+        running: true,
+        alreadyRunning: daemon.alreadyRunning,
+        browserOpened: daemon.browserOpened,
+        url: daemon.url,
+        port: daemon.port,
+        pid: daemon.pid,
+        activeRunsCount: activeRuns.length,
+        activeRuns,
       });
     }
   );

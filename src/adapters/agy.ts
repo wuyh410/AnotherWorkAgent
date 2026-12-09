@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadConfig } from "../config.js";
 import type {
   AdapterMeta,
   CliAgentAdapter,
@@ -22,6 +23,10 @@ export class AgyAdapter implements CliAgentAdapter {
   resolveBinary(): string {
     if (process.env.AWA_AGY_BIN && process.env.AWA_AGY_BIN.trim().length > 0) {
       return process.env.AWA_AGY_BIN.trim();
+    }
+    const configured = loadConfig().agyBin;
+    if (configured) {
+      return configured;
     }
     if (process.platform === "win32") {
       const candidate = path.join(
@@ -58,6 +63,9 @@ export class AgyAdapter implements CliAgentAdapter {
         shell: false,
         windowsHide: true,
       });
+      if (child.pid) {
+        req.onSpawn?.(child.pid);
+      }
 
       let stdoutRaw = "";
       let stderrRaw = "";

@@ -1,7 +1,7 @@
 {
   "name": "another-work-agent",
-  "version": "0.4.0",
-  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and 2 manual-only skills ($awa-run, $awa-tui) to invoke external CLI agents (starting with Antigravity AGY CLI).",
+  "version": "0.5.0",
+  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and manual-only skills ($awa-run, $awa-tui, $awa-ui) to invoke external CLI agents and monitor background runs.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "keywords": [

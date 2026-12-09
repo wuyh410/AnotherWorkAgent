@@ -1,19 +1,29 @@
 {
   "name": "another-work-agent",
-  "version": "0.4.0",
-  "description": "Minimal extensible multi-CLI MCP relay and universal subagent plugin for Antigravity (AGY), Codex CLI, and future CLI agents.",
+  "version": "0.5.0",
+  "description": "Zero-npm single-file multi-CLI MCP relay, thin AGY/Codex plugins, and on-demand local Web monitor for Antigravity (AGY), Codex CLI, and future CLI agents.",
   "type": "module",
   "bin": {
-    "awa": "./dist/cli.js"
+    "awa": "./dist/awa.mjs"
   },
+  "files": [
+    "dist/awa.mjs",
+    "plugins",
+    "installers",
+    "README.md",
+    "docs/SPEC.md"
+  ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/bundle.mjs",
+    "pack:release": "npm run build && node scripts/pack-release.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "install:agy": "node scripts/install-agy-plugin.mjs",
-    "install:codex": "node scripts/install-codex-plugin.mjs",
-    "install:all": "npm run build && npm run install:agy && npm run install:codex",
-    "mcp": "node dist/cli.js mcp"
+    "ui": "node dist/awa.mjs open",
+    "setup": "node dist/awa.mjs setup",
+    "install:agy": "node dist/awa.mjs install agy",
+    "install:codex": "node dist/awa.mjs install codex",
+    "install:all": "npm run build && node dist/awa.mjs install all",
+    "mcp": "node dist/awa.mjs mcp"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",
@@ -21,6 +31,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4"
   },

@@ -1,12 +1,12 @@
 {
   "name": "another-work-agent",
   "displayName": "Another Work Agent (CLI Relay)",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "logo": "assets/logo.svg",
-  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and 2 manual-only slash commands (/awa-run, /awa-tui) to invoke external CLI agents (starting with Codex CLI).",
+  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and manual-only slash commands (/awa-run, /awa-tui, /awa-ui) to invoke external CLI agents and monitor background runs.",
   "suggestedPrompts": [
     "开始执行任务，编码任务交由 codex /awa-run",
     "/awa-tui 使用 codex tui 处理",
-    "并行分发多个 codex subagent 处理独立模块 /awa-run"
+    "/awa-ui"
   ]
 }

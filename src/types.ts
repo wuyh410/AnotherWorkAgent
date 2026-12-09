@@ -21,6 +21,7 @@ export interface SessionRecord {
 
 export interface TuiLaunchSpec {
   recordId: string;
+  runId?: string;
   agent: AgentName;
   cwd: string;
   prompt?: string;
@@ -39,6 +40,7 @@ export interface HeadlessRunRequest {
   timeoutMs?: number;
   extraArgs?: string[];
   lastMessageFile?: string;
+  onSpawn?: (pid: number) => void;
 }
 
 export interface HeadlessRunResult {

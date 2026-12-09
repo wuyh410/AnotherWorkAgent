@@ -30,8 +30,8 @@ afterEach(() => {
   }
 });
 
-describe("MCP server (v0.4 minimal 3-tool relay)", () => {
-  it("exposes exactly awa_run, awa_tui, and awa_sessions and dynamically lists registered agents", async () => {
+describe("MCP server (v0.5 minimal 4-tool relay)", () => {
+  it("exposes awa_run, awa_tui, awa_sessions, and awa_ui, dynamically lists agents, and manages Web UI daemon", async () => {
     const dataDir = makeTempDir("awa-mcp-data-");
     const workspaceDir = makeTempDir("awa-mcp-ws-");
     const store = new SessionStore(dataDir);
@@ -59,7 +59,7 @@ describe("MCP server (v0.4 minimal 3-tool relay)", () => {
     try {
       const listedTools = await client.listTools();
       const toolNames = listedTools.tools.map((t) => t.name).sort();
-      expect(toolNames).toEqual(["awa_run", "awa_sessions", "awa_tui"]);
+      expect(toolNames).toEqual(["awa_run", "awa_sessions", "awa_tui", "awa_ui"]);
 
       const sessionsRes = await client.callTool({
         name: "awa_sessions",
@@ -72,6 +72,40 @@ describe("MCP server (v0.4 minimal 3-tool relay)", () => {
         (a) => a.name
       );
       expect(availableNames).toEqual(expect.arrayContaining(["codex", "agy"]));
+
+      // Test awa_ui status -> open (no browser) -> reuse -> stop
+      const uiBefore = JSON.parse(
+        ((await client.callTool({ name: "awa_ui", arguments: { action: "status" } })).content as Array<{ text: string }>)[0].text
+      );
+      expect(uiBefore.running).toBe(false);
+
+      const uiOpen1 = JSON.parse(
+        (
+          (await client.callTool({
+            name: "awa_ui",
+            arguments: { action: "open", openBrowser: false },
+          })).content as Array<{ text: string }>
+        )[0].text
+      );
+      expect(uiOpen1.running).toBe(true);
+      expect(uiOpen1.alreadyRunning).toBe(false);
+      expect(uiOpen1.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=/);
+
+      const uiOpen2 = JSON.parse(
+        (
+          (await client.callTool({
+            name: "awa_ui",
+            arguments: { action: "open", openBrowser: false },
+          })).content as Array<{ text: string }>
+        )[0].text
+      );
+      expect(uiOpen2.alreadyRunning).toBe(true);
+      expect(uiOpen2.pid).toBe(uiOpen1.pid);
+
+      const uiStop = JSON.parse(
+        ((await client.callTool({ name: "awa_ui", arguments: { action: "stop" } })).content as Array<{ text: string }>)[0].text
+      );
+      expect(uiStop.stopped).toBe(true);
     } finally {
       await client.close();
       await server.close();
@@ -85,10 +119,10 @@ describe("MCP server (v0.4 minimal 3-tool relay)", () => {
   });
 });
 
-describe("v0.4 plugin bundle contracts (universal awa subagent + 2 manual commands)", () => {
-  const commands = ["awa-run", "awa-tui"];
+describe("v0.5 plugin bundle contracts (universal awa subagent + 3 manual commands)", () => {
+  const commands = ["awa-run", "awa-tui", "awa-ui"];
 
-  it("ships universal awa.md subagent and 2 manual-only skills in AGY plugin", () => {
+  it("ships universal awa.md subagent and 3 manual-only skills in AGY plugin", () => {
     for (const cmd of commands) {
       const skillPath = path.join(repoRoot, "plugins", "agy", "skills", cmd, "SKILL.md");
       expect(fs.existsSync(skillPath)).toBe(true);
@@ -104,7 +138,7 @@ describe("v0.4 plugin bundle contracts (universal awa subagent + 2 manual comman
     expect(agentText).toContain("mainAgent: false");
   });
 
-  it("ships universal awa.toml subagent and 2 manual-only skills with SVG icons in Codex plugin", () => {
+  it("ships universal awa.toml subagent and 3 manual-only skills with SVG icons in Codex plugin", () => {
     for (const cmd of commands) {
       const skillPath = path.join(repoRoot, "plugins", "codex", "skills", cmd, "SKILL.md");
       const policyPath = path.join(

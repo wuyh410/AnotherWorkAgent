@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadConfig, resolveCodexHome } from "../config.js";
 import type {
   AdapterMeta,
   CliAgentAdapter,
@@ -126,8 +127,7 @@ export function parseCodexJsonl(rawStdout: string): ParsedCodexOutput {
 }
 
 function getCodexSessionsDir(): string {
-  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
-  return path.join(codexHome, "sessions");
+  return path.join(resolveCodexHome(), "sessions");
 }
 
 function listSessionFilesRecursive(dir: string, out: Map<string, number>): void {
@@ -188,6 +188,10 @@ export class CodexAdapter implements CliAgentAdapter {
   resolveBinary(): string {
     if (process.env.AWA_CODEX_BIN && process.env.AWA_CODEX_BIN.trim().length > 0) {
       return process.env.AWA_CODEX_BIN.trim();
+    }
+    const configured = loadConfig().codexBin;
+    if (configured) {
+      return configured;
     }
     if (process.platform === "win32") {
       const candidates = [
@@ -254,6 +258,9 @@ export class CodexAdapter implements CliAgentAdapter {
         shell: false,
         windowsHide: true,
       });
+      if (child.pid) {
+        req.onSpawn?.(child.pid);
+      }
 
       let stdoutRaw = "";
       let stderrRaw = "";
