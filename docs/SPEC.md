@@ -1,18 +1,18 @@
 # AnotherWorkAgent — 零 `npm` 单文件自包含多 CLI 中继与运行看板规格说明书（SPEC v0.5）
 
-> 核心定位：**单文件自包含 `awa.mjs` + 按需便携 Node 自举 + 薄封装插件 + 按需单实例后台运行看板**  
-> 彻底摆脱用户侧 `npm`、`node_modules` 与 `PATH` 修改，日常操作全部在 AGY / Codex 对话内完成。
+> 核心定位：**单文件自包含 `awa.mjs` + 薄封装插件 + 按需单实例后台运行看板**  
+> 仅要求本机已安装 Node.js >= 20，彻底摆脱用户侧 `npm`、`node_modules` 与 `PATH` 修改，日常操作全部在 AGY / Codex 对话内完成。
 
 ---
 
 ## 一、核心架构
 
 ```text
-  分发与零 npm 安装入口（Windows / Linux，不修改系统 PATH）
+  分发与零 npm 安装入口（Windows / Linux，要求 Node.js >= 20，不修改系统 PATH）
     ├── release/portable/ (awa.mjs + plugins/ + installers/install.{ps1,sh})
     ├── release/plugins/{agy-plugin,codex-plugin}/ (内嵌 runtime/awa.mjs 的独立自包含插件包)
     └── install.ps1 / install.sh
-          ├─ 优先复用系统 node >= 20；缺失时下载 Node 22 LTS 便携版 + SHA-256 校验 -> ~/.another-work-agent/runtime/
+          ├─ 校验系统 node >= 20（缺失则给出清晰安装命令并退出，本插件不管理 Node）
           ├─ 部署 awa.mjs + plugins/ -> ~/.another-work-agent/app/
           └─ 刷新稳定垫片后直入 `awa setup` 键盘勾选 TUI
 
@@ -35,9 +35,8 @@
 
   共享数据目录 ~/.another-work-agent（AWA_DATA_DIR 可覆盖）
     ├── app/                 -> awa.mjs + plugins/（单文件主程序，零 node_modules）
-    ├── runtime/             -> 按需自动自举的便携版 Node 22 LTS（不污染系统 PATH）
     ├── config.json          -> 轻量路径配置（环境变量优先级高于配置文件）
-    ├── runtime.json         -> 当前主程序 awa.mjs 与 node 路径指针
+    ├── runtime.json         -> 当前主程序 awa.mjs 与系统 node 路径指针
     ├── bin/awa-bridge*      -> 稳定桥接垫片（薄插件固定绑定此处，升级无需重装插件）
     ├── ui-daemon.json       -> 后台单实例 Web 控制台 PID/端口/Token 指针
     ├── runs/*.json          -> 轻量后台运行记录（最多保留最近 30 条已完成记录，自动检测 PID 存活）
@@ -45,7 +44,7 @@
 ```
 
 ### 设计原则
-1. **彻底零 `npm`、不侵入系统环境**：单文件 `awa.mjs` 内联全部运行时依赖与 Web 静态页面；无全局 `node >= 20` 时隔离下载便携 Node 到 `~/.another-work-agent/runtime/`，绝不篡改用户系统 `PATH`。
+1. **零 `npm`、不侵入系统环境**：单文件 `awa.mjs` 内联全部运行时依赖与 Web 静态页面；直接使用用户系统 `Node.js >= 20`，不下载私包运行时，也不篡改用户系统 `PATH`。
 2. **按需后台单实例看板**：每次 `awa_run` 与 `awa_tui` 独立将轻量状态写入 `runs/*.json`；用户随时在宿主敲 `/awa-ui` / `$awa-ui` 即可静默唤出单实例 Web 查看全部运行中 Agent，用完点击网页“停止服务”或 `/awa-ui stop` 即可关闭。
 3. **严格用户显式控制**：
    - AGY 侧 `/awa-run`、`/awa-tui`、`/awa-ui` 均设 `disable-model-invocation: true`，`rules/AGENTS.md` 禁止模型隐式调用 `awa` 或 `awa_*`。

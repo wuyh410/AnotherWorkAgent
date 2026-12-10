@@ -3,9 +3,6 @@ set -eu
 
 SOURCE="${AWA_INSTALL_SOURCE:-}"
 DATA_DIR="${AWA_DATA_DIR:-$HOME/.another-work-agent}"
-NODE_VERSION="v22.15.0"
-NODE_MIRROR="${AWA_NODE_MIRROR:-https://nodejs.org/dist}"
-NODE_ARCHIVE="${AWA_NODE_ARCHIVE:-}"
 RUN_SETUP=1
 AUTO_YES=0
 
@@ -19,14 +16,6 @@ while [ $# -gt 0 ]; do
       shift
       DATA_DIR="${1:-}"
       ;;
-    --node-mirror)
-      shift
-      NODE_MIRROR="${1:-}"
-      ;;
-    --node-archive)
-      shift
-      NODE_ARCHIVE="${1:-}"
-      ;;
     --no-setup|--no-ui)
       RUN_SETUP=0
       ;;
@@ -34,7 +23,7 @@ while [ $# -gt 0 ]; do
       AUTO_YES=1
       ;;
     -h|--help)
-      echo "Usage: install.sh [--source <dir|archive|url>] [--data-dir <dir>] [--node-mirror <url>] [--node-archive <file>] [--yes] [--no-setup]"
+      echo "Usage: install.sh [--source <dir|archive|url>] [--data-dir <dir>] [--yes] [--no-setup]"
       exit 0
       ;;
     *)
@@ -45,8 +34,23 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+if ! command -v node >/dev/null 2>&1; then
+  echo "[AnotherWorkAgent] Node.js (>= 20) is required but not installed." >&2
+  echo "Please install Node.js LTS first, for example:" >&2
+  echo "  Ubuntu/Debian: curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash - && sudo apt-get install -y nodejs" >&2
+  echo "  Fedora/RHEL  : sudo dnf install -y nodejs" >&2
+  echo "  nvm          : nvm install 20 && nvm use 20" >&2
+  exit 1
+fi
+
+NODE_BIN=$(command -v node)
+NODE_MAJOR=$("$NODE_BIN" -p "parseInt(process.versions.node.split('.')[0], 10)" 2>/dev/null || echo 0)
+if [ "$NODE_MAJOR" -lt 20 ]; then
+  echo "[AnotherWorkAgent] Node.js >= 20 is required (found $("$NODE_BIN" -v)). Please upgrade Node.js first." >&2
+  exit 1
+fi
+
 APP_DIR="$DATA_DIR/app"
-RUNTIME_DIR="$DATA_DIR/runtime"
 
 download_file() {
   url="$1"
@@ -59,119 +63,6 @@ download_file() {
     echo "[AnotherWorkAgent] Neither curl nor wget is available for downloading: $url" >&2
     exit 1
   fi
-}
-
-sha256_file() {
-  file="$1"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$file" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$file" | awk '{print $1}'
-  else
-    echo "[AnotherWorkAgent] Neither sha256sum nor shasum is available to verify download." >&2
-    exit 1
-  fi
-}
-
-is_node_valid() {
-  bin="$1"
-  if [ -z "$bin" ] || [ ! -x "$bin" ]; then
-    return 1
-  fi
-  major=$("$bin" -p "parseInt(process.versions.node.split('.')[0], 10)" 2>/dev/null || echo 0)
-  [ "$major" -ge 20 ] 2>/dev/null
-}
-
-resolve_or_bootstrap_node() {
-  # 1. Reuse system node >= 20
-  if command -v node >/dev/null 2>&1; then
-    sys_node=$(command -v node)
-    if is_node_valid "$sys_node"; then
-      echo "[AnotherWorkAgent] Using system Node.js: $sys_node" >&2
-      printf '%s' "$sys_node"
-      return 0
-    fi
-  fi
-
-  os_raw=$(uname -s)
-  arch_raw=$(uname -m)
-  case "$os_raw" in
-    Linux) os_name="linux" ;;
-    Darwin) os_name="darwin" ;;
-    *)
-      echo "[AnotherWorkAgent] Unsupported OS for portable Node bootstrap: $os_raw" >&2
-      exit 1
-      ;;
-  esac
-  case "$arch_raw" in
-    x86_64|amd64) arch_name="x64" ;;
-    aarch64|arm64) arch_name="arm64" ;;
-    *)
-      echo "[AnotherWorkAgent] Unsupported CPU arch for portable Node bootstrap: $arch_raw" >&2
-      exit 1
-      ;;
-  esac
-
-  dist_name="node-${NODE_VERSION}-${os_name}-${arch_name}"
-  portable_dir="$RUNTIME_DIR/$dist_name"
-  portable_node="$portable_dir/bin/node"
-
-  # 2. Reuse existing portable Node in ~/.another-work-agent/runtime
-  if is_node_valid "$portable_node"; then
-    echo "[AnotherWorkAgent] Using portable Node.js: $portable_node" >&2
-    printf '%s' "$portable_node"
-    return 0
-  fi
-
-  # 3. Download & SHA-256 verify Node 22 LTS portable tarball (never touches system PATH)
-  mkdir -p "$RUNTIME_DIR"
-  tmp_node=$(mktemp -d)
-  tar_name="${dist_name}.tar.gz"
-  tar_path="$tmp_node/$tar_name"
-
-  if [ -n "$NODE_ARCHIVE" ]; then
-    if [ ! -f "$NODE_ARCHIVE" ]; then
-      rm -rf "$tmp_node"
-      echo "[AnotherWorkAgent] Offline Node archive not found: $NODE_ARCHIVE" >&2
-      exit 1
-    fi
-    echo "[AnotherWorkAgent] Extracting offline portable Node archive: $NODE_ARCHIVE" >&2
-    cp "$NODE_ARCHIVE" "$tar_path"
-  else
-    mirror_base="${NODE_MIRROR%/}"
-    tar_url="$mirror_base/$NODE_VERSION/$tar_name"
-    shasums_url="$mirror_base/$NODE_VERSION/SHASUMS256.txt"
-    shasums_path="$tmp_node/SHASUMS256.txt"
-
-    echo "[AnotherWorkAgent] No global Node >= 20 found. Bootstrapping portable Node $NODE_VERSION ($os_name-$arch_name)..." >&2
-    echo "  Mirror: $tar_url" >&2
-    download_file "$tar_url" "$tar_path"
-    download_file "$shasums_url" "$shasums_path"
-
-    expected_hash=$(awk -v f="$tar_name" '$2 == f {print $1; exit}' "$shasums_path")
-    if [ -z "$expected_hash" ]; then
-      rm -rf "$tmp_node"
-      echo "[AnotherWorkAgent] Could not find SHA-256 entry for $tar_name in SHASUMS256.txt" >&2
-      exit 1
-    fi
-    actual_hash=$(sha256_file "$tar_path")
-    if [ "$actual_hash" != "$expected_hash" ]; then
-      rm -rf "$tmp_node"
-      echo "[AnotherWorkAgent] SHA-256 verification failed for $tar_name (expected $expected_hash, got $actual_hash)" >&2
-      exit 1
-    fi
-    echo "[AnotherWorkAgent] SHA-256 verified." >&2
-  fi
-
-  rm -rf "$portable_dir"
-  tar -xzf "$tar_path" -C "$RUNTIME_DIR"
-  rm -rf "$tmp_node"
-
-  if ! is_node_valid "$portable_node"; then
-    echo "[AnotherWorkAgent] Portable Node extracted but binary is invalid: $portable_node" >&2
-    exit 1
-  fi
-  printf '%s' "$portable_node"
 }
 
 find_bundle_dir() {
@@ -255,8 +146,6 @@ fi
 
 SRC_BUNDLE="${BUNDLE_PAIR%%|*}"
 SRC_PLUGINS="${BUNDLE_PAIR#*|}"
-
-NODE_BIN=$(resolve_or_bootstrap_node)
 
 mkdir -p "$APP_DIR"
 cp "$SRC_BUNDLE" "$APP_DIR/awa.mjs"

@@ -1,7 +1,7 @@
 # AnotherWorkAgent (`another-work-agent`)
 
 极简、可扩展的多 CLI 中继服务、自包含薄封装插件与按需后台运行看板（v0.5）：
-- **零 `npm`、零 `node_modules`、不污染系统 `PATH`**：构建产物为单文件自包含 `awa.mjs`（内联 Web 控制台与全部依赖）；一键脚本直接部署至 `~/.another-work-agent/app/`，优先复用系统 `node >= 20`，若没有全局 Node 则自动下载官方 **Node 22 LTS 便携版**到 `~/.another-work-agent/runtime/`（含 SHA-256 校验，支持国内镜像）。
+- **零 `npm`、零 `node_modules`、不污染系统 `PATH`**：构建产物为单文件自包含 `awa.mjs`（内联 Web 控制台与全部依赖）；安装仅要求本机已安装 **Node.js >= 20**，一键脚本直接部署至 `~/.another-work-agent/app/`，不管理 Node 运行时、也不修改系统 `PATH`。
 - **一键脚本直入键盘交互 TUI**：安装后自动进入方向键 + 空格勾选向导，一键装好 AGY / Codex 薄插件，平时无需再打开终端操作。
 - **宿主内斜杠命令秒开 Web 看板**：
   - 在 AGY 中输入 **`/awa-ui`**（或 `/awa-ui stop`），在 Codex 中输入 **`$awa-ui`**（或 `$awa-ui stop`），按需后台静默拉起/复用单实例 Web 控制台，直观查看后台正在运行的 Agent 并管理插件。
@@ -14,7 +14,7 @@
 
 ## 零 `npm` 安装入口（Windows & Linux）
 
-无需本地 `npm`，无需管理员权限，不会修改你的系统或 Shell `PATH`；若机器没有全局 `node >= 20`，安装脚本会自动下载便携版 Node 到 `~/.another-work-agent/runtime/`。
+前置要求：**Node.js >= 20**（无需 `npm`，无需管理员权限，不会修改系统或 Shell `PATH`）。
 
 ### Windows (PowerShell)
 
@@ -25,9 +25,8 @@ powershell -ExecutionPolicy Bypass -File .\installers\install.ps1
 # 指定压缩包或 Release URL 安装
 powershell -ExecutionPolicy Bypass -File .\installers\install.ps1 -Source .\another-work-agent-portable.zip
 
-# 国内网络加速便携 Node 下载（可选）
-$env:AWA_NODE_MIRROR = "https://npmmirror.com/mirrors/node"
-powershell -ExecutionPolicy Bypass -File .\installers\install.ps1
+# 免交互自动按探测结果安装
+powershell -ExecutionPolicy Bypass -File .\installers\install.ps1 -Yes
 ```
 
 ### Linux / macOS (Shell)
@@ -39,11 +38,9 @@ sh ./installers/install.sh
 # 指定压缩包或 Release URL 安装
 sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
 
-# 国内网络加速便携 Node 下载（可选）
-AWA_NODE_MIRROR=https://npmmirror.com/mirrors/node sh ./installers/install.sh
+# 免交互自动按探测结果安装
+sh ./installers/install.sh --yes
 ```
-
-> 离线内网环境可通过 `AWA_NODE_ARCHIVE`（或 `-NodeArchive` / `--node-archive`）指定本地便携版 Node 压缩包跳过联网下载。
 
 ---
 
