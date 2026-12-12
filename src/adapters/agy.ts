@@ -1,17 +1,17 @@
-import { spawn } from "node:child_process";
-import fs from "node:fs";
+import { runProcess } from "../process-runner.js";
 import os from "node:os";
 import path from "node:path";
-import { loadConfig } from "../config.js";
+import { runtimeContext, type RuntimeContext } from "../config.js";
+import { detectAgy, snapshotAgy } from "./session-detection.js";
 import type {
   AdapterMeta,
   CliAgentAdapter,
   HeadlessRunRequest,
   HeadlessRunResult,
-  TuiCommandSpec,
+  CliCommand,
+  TuiCommandRequest,
 } from "../types.js";
 
-const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 export class AgyAdapter implements CliAgentAdapter {
   readonly meta: AdapterMeta = {
@@ -20,26 +20,20 @@ export class AgyAdapter implements CliAgentAdapter {
     description: "Antigravity CLI (agy -p --output-format json / --resume / -i interactive TUI).",
   };
 
+  constructor(private readonly ctx: RuntimeContext = runtimeContext()) {}
+
   resolveBinary(): string {
-    if (process.env.AWA_AGY_BIN && process.env.AWA_AGY_BIN.trim().length > 0) {
-      return process.env.AWA_AGY_BIN.trim();
-    }
-    const configured = loadConfig().agyBin;
-    if (configured) {
-      return configured;
-    }
-    if (process.platform === "win32") {
-      const candidate = path.join(
-        process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
-        "agy",
-        "bin",
-        "agy.exe"
-      );
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
-    }
-    return "agy";
+    return this.ctx.agyBin;
+  }
+
+  private readonly historyRoot = path.join(os.homedir(), ".gemini", "antigravity-cli");
+
+  async snapshotSessionState() {
+    return snapshotAgy(this.historyRoot);
+  }
+
+  async detectNewSessionId(before: ReturnType<typeof snapshotAgy>, cwd: string) {
+    return detectAgy(this.historyRoot, before, cwd);
   }
 
   async runHeadless(req: HeadlessRunRequest): Promise<HeadlessRunResult> {
@@ -55,90 +49,42 @@ export class AgyAdapter implements CliAgentAdapter {
       args.push(...req.extraArgs);
     }
 
-    const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    return await new Promise<HeadlessRunResult>((resolve, reject) => {
-      const child = spawn(bin, args, {
-        cwd: req.cwd,
-        stdio: ["ignore", "pipe", "pipe"],
-        shell: false,
-        windowsHide: true,
-      });
-      if (child.pid) {
-        req.onSpawn?.(child.pid);
+    const result = await runProcess({
+      command: bin, args, cwd: req.cwd,
+      env: { AWA_DATA_DIR: this.ctx.dataDir },
+    }, req);
+    const { stdoutRaw, stderrRaw } = result;
+    let sessionId = req.sessionId;
+    let lastMessage = stdoutRaw.trim();
+    try {
+      const parsed = JSON.parse(stdoutRaw) as Record<string, unknown>;
+      if (typeof parsed.conversation_id === "string" && parsed.conversation_id.trim().length > 0) {
+        sessionId = parsed.conversation_id.trim();
+      } else if (
+        typeof parsed.conversationId === "string" &&
+        parsed.conversationId.trim().length > 0
+      ) {
+        sessionId = parsed.conversationId.trim();
       }
-
-      let stdoutRaw = "";
-      let stderrRaw = "";
-      let timedOut = false;
-
-      const timer = setTimeout(() => {
-        timedOut = true;
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // ignore
-        }
-      }, timeoutMs);
-
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk: string) => {
-        stdoutRaw += chunk;
-      });
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", (chunk: string) => {
-        stderrRaw += chunk;
-      });
-
-      child.on("error", (err) => {
-        clearTimeout(timer);
-        reject(new Error(`Failed to spawn AGY CLI (${bin}): ${err.message}`));
-      });
-
-      child.on("close", (exitCode) => {
-        clearTimeout(timer);
-        let sessionId = req.sessionId;
-        let lastMessage = stdoutRaw.trim();
-        try {
-          const parsed = JSON.parse(stdoutRaw) as Record<string, unknown>;
-          if (typeof parsed.conversation_id === "string" && parsed.conversation_id.trim().length > 0) {
-            sessionId = parsed.conversation_id.trim();
-          } else if (
-            typeof parsed.conversationId === "string" &&
-            parsed.conversationId.trim().length > 0
-          ) {
-            sessionId = parsed.conversationId.trim();
-          }
-          if (typeof parsed.response === "string" && parsed.response.trim().length > 0) {
-            lastMessage = parsed.response.trim();
-          } else if (typeof parsed.result === "string" && parsed.result.trim().length > 0) {
-            lastMessage = parsed.result.trim();
-          } else if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
-            lastMessage = `AGY error: ${parsed.error.trim()}`;
-          }
-        } catch {
-          // keep raw stdout
-        }
-        resolve({
-          exitCode,
-          sessionId,
-          lastMessage: lastMessage || stderrRaw.trim(),
-          stdoutRaw,
-          stderrRaw,
-          timedOut,
-          eventsCount: 1,
-        });
-      });
-    });
+      if (typeof parsed.response === "string" && parsed.response.trim().length > 0) {
+        lastMessage = parsed.response.trim();
+      } else if (typeof parsed.result === "string" && parsed.result.trim().length > 0) {
+        lastMessage = parsed.result.trim();
+      } else if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
+        lastMessage = `AGY error: ${parsed.error.trim()}`;
+      }
+    } catch {
+      // keep raw stdout
+    }
+    return {
+      ...result,
+      sessionId,
+      lastMessage: lastMessage || stderrRaw.trim(),
+      eventsCount: 1,
+    };
   }
 
-  buildTuiCommand(params: {
-    prompt?: string;
-    cwd: string;
-    model?: string;
-    sessionId?: string;
-    extraArgs?: string[];
-    promptFile?: string;
-  }): TuiCommandSpec {
+  buildTuiCommand(params: TuiCommandRequest): CliCommand {
     const bin = this.resolveBinary();
     const args: string[] = [];
     if (params.model) {
@@ -157,6 +103,6 @@ export class AgyAdapter implements CliAgentAdapter {
           : params.prompt;
       args.push("-i", text);
     }
-    return { command: bin, args, cwd: params.cwd };
+    return { command: bin, args, cwd: params.cwd, env: { AWA_DATA_DIR: this.ctx.dataDir } };
   }
 }

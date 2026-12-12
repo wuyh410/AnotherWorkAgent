@@ -78,9 +78,12 @@ async function isDaemonHealthy(state: UiDaemonState): Promise<boolean> {
   try {
     const res = await fetch(`http://127.0.0.1:${state.port}/api/health`, {
       headers: { "X-AWA-Token": state.token },
+      redirect: "error",
       signal: controller.signal,
     });
-    return res.ok;
+    if (!res.ok) return false;
+    const body = await res.json() as { ok?: boolean; pid?: number; port?: number };
+    return body.ok === true && body.pid === state.pid && body.port === state.port;
   } catch {
     return false;
   } finally {
@@ -186,6 +189,11 @@ export async function ensureUiDaemon(
     lockFd = tryAcquireLock(lockPath);
   }
 
+  if (lockFd === undefined) throw new Error("Timed out acquiring Web UI startup lock");
+  if (Date.now() >= deadline) {
+    releaseLock(lockFd, lockPath);
+    throw new Error("Web UI startup deadline exceeded");
+  }
   try {
     // Re-check inside lock
     const rechecked = await getUiDaemonStatus(dataRoot);
@@ -256,41 +264,24 @@ export async function stopUiDaemon(dataDir?: string): Promise<StopUiDaemonResult
     return { stopped: false, pid: state.pid, reason: "already_exited" };
   }
 
-  // 1. Try graceful HTTP shutdown first
+  // A stale PID can be reassigned. Only the authenticated daemon may stop itself.
+  if (!(await isDaemonHealthy(state))) {
+    return { stopped: false, pid: state.pid, reason: "identity_unverified" };
+  }
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
-    await fetch(`http://127.0.0.1:${state.port}/api/shutdown`, {
+    const res = await fetch(`http://127.0.0.1:${state.port}/api/shutdown`, {
       method: "POST",
       headers: { "X-AWA-Token": state.token },
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timer));
+      signal: AbortSignal.timeout(1500),
+      redirect: "error",
+    });
+    if (!res.ok) throw new Error("Shutdown rejected");
   } catch {
-    // fallback to signal
+    return { stopped: false, pid: state.pid, reason: "shutdown_failed" };
   }
-
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline && isPidAlive(state.pid)) {
-    await sleep(80);
-  }
-
-  if (isPidAlive(state.pid)) {
-    try {
-      process.kill(state.pid, "SIGTERM");
-    } catch {
-      // ignore
-    }
-    const sigDeadline = Date.now() + 1000;
-    while (Date.now() < sigDeadline && isPidAlive(state.pid)) {
-      await sleep(80);
-    }
-  }
-
-  try {
-    fs.rmSync(statePath, { force: true });
-  } catch {
-    // ignore
-  }
-
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline && isPidAlive(state.pid)) await sleep(80);
+  if (isPidAlive(state.pid)) return { stopped: false, pid: state.pid, reason: "shutdown_timeout" };
+  if (readStateFile(statePath)?.token === state.token) fs.rmSync(statePath, { force: true });
   return { stopped: true, pid: state.pid };
 }

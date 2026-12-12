@@ -59,7 +59,7 @@ $nodeExe = Resolve-SystemNode
 
 $scriptParent = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { (Get-Location).Path }
 if (-not $Source) {
-  $Source = $scriptParent
+  $Source = if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot "awa.mjs"))) { $PSScriptRoot } else { $scriptParent }
 }
 
 $tmpSourceDir = $null
@@ -96,7 +96,7 @@ try {
   if (Test-Path $dstPlugins) {
     Remove-Item -Recurse -Force $dstPlugins
   }
-  Copy-Item -Path $resolved.Plugins -Destination $dstPlugins -Recurse -Force
+  Copy-Item -LiteralPath $resolved.Plugins -Destination $dstPlugins -Recurse -Force
 
   $deployedCli = Join-Path $AppDir "awa.mjs"
   & $nodeExe $deployedCli sync --data-dir $DataDir

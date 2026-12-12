@@ -340,7 +340,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         null,
         2
       ) + "\n",
-      "utf8"
+      { mode: 0o600 }
     );
     fs.renameSync(tmpState, options.daemonStateFile);
     server.on("close", cleanupDaemonState);

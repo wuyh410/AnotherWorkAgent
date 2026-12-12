@@ -1,18 +1,17 @@
-import { spawn } from "node:child_process";
+import { runProcess } from "../process-runner.js";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { loadConfig, resolveCodexHome } from "../config.js";
+import { runtimeContext, type RuntimeContext } from "../config.js";
+import { detectCodex, snapshot, type SessionSnapshot } from "./session-detection.js";
 import type {
   AdapterMeta,
   CliAgentAdapter,
   HeadlessRunRequest,
   HeadlessRunResult,
-  TuiCommandSpec,
+  CliCommand,
+  TuiCommandRequest,
 } from "../types.js";
 
-const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 export interface ParsedCodexOutput {
   sessionId?: string;
@@ -126,58 +125,6 @@ export function parseCodexJsonl(rawStdout: string): ParsedCodexOutput {
   return { sessionId, agentMessages, errors, eventsCount };
 }
 
-function getCodexSessionsDir(): string {
-  return path.join(resolveCodexHome(), "sessions");
-}
-
-function listSessionFilesRecursive(dir: string, out: Map<string, number>): void {
-  if (!fs.existsSync(dir)) {
-    return;
-  }
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      listSessionFilesRecursive(full, out);
-    } else if (entry.isFile() && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".json"))) {
-      try {
-        out.set(full, fs.statSync(full).mtimeMs);
-      } catch {
-        // ignore transient file errors
-      }
-    }
-  }
-}
-
-export function extractSessionIdFromFilePath(filePath: string): string | undefined {
-  const match = path.basename(filePath).match(UUID_RE);
-  if (match) {
-    return match[0];
-  }
-  try {
-    const head = fs.readFileSync(filePath, "utf8").slice(0, 4096);
-    const firstLine = head.split(/\r?\n/)[0];
-    if (firstLine) {
-      const parsed = JSON.parse(firstLine) as Record<string, unknown>;
-      const payload = asRecord(parsed.payload);
-      const candidates = [parsed.id, parsed.session_id, parsed.thread_id, payload?.id];
-      for (const c of candidates) {
-        if (typeof c === "string" && UUID_RE.test(c)) {
-          return c.match(UUID_RE)?.[0];
-        }
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return undefined;
-}
-
 export class CodexAdapter implements CliAgentAdapter {
   readonly meta: AdapterMeta = {
     name: "codex",
@@ -185,33 +132,10 @@ export class CodexAdapter implements CliAgentAdapter {
     description: "OpenAI Codex CLI (codex exec / resume / interactive TUI).",
   };
 
+  constructor(private readonly ctx: RuntimeContext = runtimeContext()) {}
+
   resolveBinary(): string {
-    if (process.env.AWA_CODEX_BIN && process.env.AWA_CODEX_BIN.trim().length > 0) {
-      return process.env.AWA_CODEX_BIN.trim();
-    }
-    const configured = loadConfig().codexBin;
-    if (configured) {
-      return configured;
-    }
-    if (process.platform === "win32") {
-      const candidates = [
-        path.join(
-          process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
-          "Programs",
-          "OpenAI",
-          "Codex",
-          "bin",
-          "codex.exe"
-        ),
-        path.join(os.homedir(), ".cargo", "bin", "codex.exe"),
-      ];
-      for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
-      }
-    }
-    return "codex";
+    return this.ctx.codexBin;
   }
 
   buildHeadlessArgs(req: HeadlessRunRequest): string[] {
@@ -249,93 +173,40 @@ export class CodexAdapter implements CliAgentAdapter {
   async runHeadless(req: HeadlessRunRequest): Promise<HeadlessRunResult> {
     const bin = this.resolveBinary();
     const args = this.buildHeadlessArgs(req);
-    const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const result = await runProcess({
+      command: bin, args, cwd: req.cwd,
+      env: { AWA_DATA_DIR: this.ctx.dataDir, CODEX_HOME: this.ctx.codexHome },
+    }, req, req.prompt);
+    const { stdoutRaw, stderrRaw } = result;
+    const parsed = parseCodexJsonl(stdoutRaw);
 
-    return await new Promise<HeadlessRunResult>((resolve, reject) => {
-      const child = spawn(bin, args, {
-        cwd: req.cwd,
-        stdio: ["pipe", "pipe", "pipe"],
-        shell: false,
-        windowsHide: true,
-      });
-      if (child.pid) {
-        req.onSpawn?.(child.pid);
+    let lastMessage = "";
+    if (req.lastMessageFile && fs.existsSync(req.lastMessageFile)) {
+      try {
+        lastMessage = fs.readFileSync(req.lastMessageFile, "utf8").trim();
+      } catch {
+        // fallback to parsed JSONL
       }
+    }
+    if (!lastMessage && parsed.agentMessages.length > 0) {
+      lastMessage = parsed.agentMessages[parsed.agentMessages.length - 1];
+    }
+    if (!lastMessage && parsed.errors.length > 0) {
+      lastMessage = `Codex error: ${parsed.errors.join("\n")}`;
+    }
+    if (!lastMessage) {
+      lastMessage = stdoutRaw.trim() || stderrRaw.trim();
+    }
 
-      let stdoutRaw = "";
-      let stderrRaw = "";
-      let timedOut = false;
-
-      const timer = setTimeout(() => {
-        timedOut = true;
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // ignore
-        }
-      }, timeoutMs);
-
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk: string) => {
-        stdoutRaw += chunk;
-      });
-
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", (chunk: string) => {
-        stderrRaw += chunk;
-      });
-
-      child.on("error", (err) => {
-        clearTimeout(timer);
-        reject(new Error(`Failed to spawn Codex CLI (${bin}): ${err.message}`));
-      });
-
-      child.on("close", (exitCode) => {
-        clearTimeout(timer);
-        const parsed = parseCodexJsonl(stdoutRaw);
-
-        let lastMessage = "";
-        if (req.lastMessageFile && fs.existsSync(req.lastMessageFile)) {
-          try {
-            lastMessage = fs.readFileSync(req.lastMessageFile, "utf8").trim();
-          } catch {
-            // fallback to parsed JSONL
-          }
-        }
-        if (!lastMessage && parsed.agentMessages.length > 0) {
-          lastMessage = parsed.agentMessages[parsed.agentMessages.length - 1];
-        }
-        if (!lastMessage && parsed.errors.length > 0) {
-          lastMessage = `Codex error: ${parsed.errors.join("\n")}`;
-        }
-        if (!lastMessage) {
-          lastMessage = stdoutRaw.trim() || stderrRaw.trim();
-        }
-
-        resolve({
-          exitCode,
-          sessionId: parsed.sessionId || req.sessionId,
-          lastMessage,
-          stdoutRaw,
-          stderrRaw,
-          timedOut,
-          eventsCount: parsed.eventsCount,
-        });
-      });
-
-      child.stdin.write(req.prompt, "utf8");
-      child.stdin.end();
-    });
+    return {
+      ...result,
+      sessionId: parsed.sessionId || req.sessionId,
+      lastMessage,
+      eventsCount: parsed.eventsCount,
+    };
   }
 
-  buildTuiCommand(params: {
-    prompt?: string;
-    cwd: string;
-    model?: string;
-    sessionId?: string;
-    extraArgs?: string[];
-    promptFile?: string;
-  }): TuiCommandSpec {
+  buildTuiCommand(params: TuiCommandRequest): CliCommand {
     const bin = this.resolveBinary();
     const args: string[] = [];
 
@@ -365,7 +236,7 @@ export class CodexAdapter implements CliAgentAdapter {
       }
     }
 
-    return { command: bin, args, cwd: params.cwd };
+    return { command: bin, args, cwd: params.cwd, env: { AWA_DATA_DIR: this.ctx.dataDir, CODEX_HOME: this.ctx.codexHome } };
   }
 
   private formatTuiPrompt(prompt: string, promptFile?: string): string {
@@ -375,29 +246,11 @@ export class CodexAdapter implements CliAgentAdapter {
     return prompt;
   }
 
-  async snapshotSessionState(): Promise<Map<string, number>> {
-    const map = new Map<string, number>();
-    listSessionFilesRecursive(getCodexSessionsDir(), map);
-    return map;
+  async snapshotSessionState() {
+    return snapshot(path.join(this.ctx.codexHome, "sessions"), ".jsonl");
   }
 
-  async detectNewSessionId(beforeSnapshot: unknown): Promise<string | undefined> {
-    const before =
-      beforeSnapshot instanceof Map ? (beforeSnapshot as Map<string, number>) : new Map<string, number>();
-    const after = new Map<string, number>();
-    listSessionFilesRecursive(getCodexSessionsDir(), after);
-
-    let newestFile: string | undefined;
-    let newestMtime = -1;
-    for (const [filePath, mtime] of after.entries()) {
-      const prev = before.get(filePath);
-      if (prev === undefined || mtime > prev) {
-        if (mtime > newestMtime) {
-          newestMtime = mtime;
-          newestFile = filePath;
-        }
-      }
-    }
-    return newestFile ? extractSessionIdFromFilePath(newestFile) : undefined;
+  async detectNewSessionId(before: SessionSnapshot, cwd: string) {
+    return detectCodex(path.join(this.ctx.codexHome, "sessions"), before, cwd);
   }
 }

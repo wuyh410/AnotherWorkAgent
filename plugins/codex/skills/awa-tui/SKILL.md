@@ -15,4 +15,4 @@ Triggered **only** by explicit user `$awa-tui` invocation. Launch immediately wi
 2. **Launch TUI via MCP Relay**:
    - Call `awa_tui` with `agent`, `cwd` (absolute workspace path), `originAgent: "codex"`, optional `prompt`, optional `sessionId`, `model`, or `extraArgs`.
 3. **Return Immediately**:
-   - Confirm the terminal window was opened and report `recordId`, `agent`, `resumingSessionId`, and `terminal`.
+   - Report that a terminal launch was requested and include `recordId`, `agent`, `resumingSessionId`, and `terminal`.

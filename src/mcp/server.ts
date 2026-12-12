@@ -4,9 +4,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { getAdapter, listRegisteredAgents } from "../adapters/registry.js";
-import { getPackageInfo } from "../config.js";
+import { runtimeContext } from "../config.js";
 import { RunTracker } from "../runs.js";
-import { generateRecordId, SessionStore } from "../store.js";
+import { generateRecordId, removeTemporaryFile, SessionStore } from "../store.js";
 import { launchTuiWindow } from "../tui/launcher.js";
 import type { SessionRecord } from "../types.js";
 import { ensureUiDaemon, getUiDaemonStatus, stopUiDaemon } from "../ui/daemon.js";
@@ -35,7 +35,9 @@ function formatJsonResult(payload: unknown): {
 export function createMcpServer(dataDir?: string): McpServer {
   const store = new SessionStore(dataDir);
   const runTracker = new RunTracker(store.rootDir);
-  const pkg = getPackageInfo();
+  runTracker.pruneFinished();
+  store.cleanupExpired(runTracker);
+  const pkg = runtimeContext(store.rootDir);
   const cliEntryPath = pkg.cliPath;
 
   const server = new McpServer({
@@ -79,7 +81,7 @@ export function createMcpServer(dataDir?: string): McpServer {
     },
     async (args) => {
       const cwd = ensureDirExists(args.cwd);
-      const adapter = getAdapter(args.agent);
+      const adapter = getAdapter(args.agent, runtimeContext(store.rootDir));
       const agentName = adapter.meta.name;
       store.ensureDirs();
 
@@ -87,7 +89,6 @@ export function createMcpServer(dataDir?: string): McpServer {
         ? store.findBySessionId(agentName, args.sessionId)
         : undefined;
       const recordId = existing?.id || generateRecordId(agentName);
-      const lastMessageFile = path.join(store.tmpDir, `last-${recordId}-${Date.now()}.txt`);
       const runRecord = runTracker.start({
         mode: "run",
         agent: agentName,
@@ -97,6 +98,7 @@ export function createMcpServer(dataDir?: string): McpServer {
         summary: args.label || args.prompt,
       });
 
+      const lastMessageFile = path.join(store.tmpDir, "last-" + runRecord.id + ".txt");
       let runResult;
       try {
         runResult = await adapter.runHeadless({
@@ -118,6 +120,8 @@ export function createMcpServer(dataDir?: string): McpServer {
           outputSummary: msg,
         });
         throw err;
+      } finally {
+        removeTemporaryFile(lastMessageFile);
       }
 
       const now = new Date().toISOString();
@@ -176,7 +180,7 @@ export function createMcpServer(dataDir?: string): McpServer {
     },
     async (args) => {
       const cwd = ensureDirExists(args.cwd);
-      const adapter = getAdapter(args.agent);
+      const adapter = getAdapter(args.agent, runtimeContext(store.rootDir));
       const agentName = adapter.meta.name;
 
       const existing = args.sessionId
@@ -207,29 +211,29 @@ export function createMcpServer(dataDir?: string): McpServer {
         summary: saved.label || `${agentName} TUI`,
       });
 
-      store.writeTuiLaunchSpec({
-        recordId: saved.id,
-        runId: runRecord.id,
-        agent: agentName,
-        cwd,
-        prompt: args.prompt,
-        sessionId: args.sessionId,
-        model: args.model,
-        extraArgs: args.extraArgs,
-        originAgent: saved.originAgent,
-        originSessionId: saved.originSessionId,
-      });
-
       let launch;
       try {
-        launch = launchTuiWindow({
-          taskId: saved.id,
+        store.writeTuiLaunchSpec({
+          recordId: saved.id,
+          runId: runRecord.id,
+          agent: agentName,
+          cwd,
+          prompt: args.prompt,
+          sessionId: args.sessionId,
+          model: args.model,
+          extraArgs: args.extraArgs,
+          originAgent: saved.originAgent,
+          originSessionId: saved.originSessionId,
+        });
+        launch = await launchTuiWindow({
+          taskId: runRecord.id,
           target: agentName,
           cwd,
           dataDir: store.rootDir,
           cliEntryPath,
         });
       } catch (err: unknown) {
+        store.removeLaunchSpec(runRecord.id);
         const msg = err instanceof Error ? err.message : String(err);
         runTracker.finish(runRecord.id, {
           status: "failed",
@@ -266,7 +270,7 @@ export function createMcpServer(dataDir?: string): McpServer {
       });
 
       return formatJsonResult({
-        availableAgents: listRegisteredAgents(),
+        availableAgents: listRegisteredAgents(runtimeContext(store.rootDir)),
         dataDir: store.rootDir,
         count: sessions.length,
         sessions,

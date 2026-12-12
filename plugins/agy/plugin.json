@@ -1,7 +1,7 @@
 {
   "name": "another-work-agent",
   "displayName": "Another Work Agent (CLI Relay)",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "logo": "assets/logo.svg",
   "description": "Minimal extensible multi-CLI relay, universal awa subagent, and manual-only slash commands (/awa-run, /awa-tui, /awa-ui) to invoke external CLI agents and monitor background runs.",
   "suggestedPrompts": [

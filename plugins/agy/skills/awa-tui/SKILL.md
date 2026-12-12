@@ -15,5 +15,5 @@ Triggered **only** by explicit user `/awa-tui` invocation. Launch immediately wi
 2. **Launch TUI via MCP Relay**:
    - Call `awa_tui` with `agent`, `cwd` (absolute workspace path), `originAgent: "agy"`, `originSessionId` (your current `Conversation ID`), optional `prompt`, optional `sessionId`, `model`, or `extraArgs`.
 3. **Return Immediately**:
-   - Confirm the terminal window was opened and report `recordId`, `agent`, `resumingSessionId`, and `terminal`.
+   - Report that a terminal launch was requested and include `recordId`, `agent`, `resumingSessionId`, and `terminal`.
    - Note that inside the launched CLI, the user can later call `$awa-run agy ...` (or `/awa-run`) using `originSessionId` if they want to send a follow-up or review request back to this AGY conversation.

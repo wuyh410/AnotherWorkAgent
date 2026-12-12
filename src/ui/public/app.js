@@ -71,6 +71,7 @@ function formatTime(iso) {
 }
 
 const STATUS_LABEL = {
+  starting: "启动中",
   running: "运行中",
   done: "已完成",
   failed: "失败",
@@ -207,6 +208,7 @@ function renderPlugins(payload) {
     btn.addEventListener("click", async () => {
       const host = btn.getAttribute("data-host");
       const action = btn.getAttribute("data-plugin-action");
+      if (action === "uninstall" && !window.confirm("确认卸载 " + host + " 的 AWA 插件？")) return;
       busyPluginHost = host;
       renderPlugins(payload);
       try {

@@ -96,7 +96,11 @@ find_bundle_dir() {
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || pwd)
 if [ -z "$SOURCE" ]; then
-  SOURCE=$(dirname "$SCRIPT_DIR")
+  if [ -f "$SCRIPT_DIR/awa.mjs" ]; then
+    SOURCE="$SCRIPT_DIR"
+  else
+    SOURCE=$(dirname "$SCRIPT_DIR")
+  fi
 fi
 
 TMP_SRC=""
@@ -158,6 +162,8 @@ DEPLOYED_CLI="$APP_DIR/awa.mjs"
 VER=$("$NODE_BIN" "$DEPLOYED_CLI" --version)
 echo "[AnotherWorkAgent] Deployed standalone bundle v$VER to $APP_DIR (zero npm, PATH untouched)."
 
+cleanup
+trap - EXIT
 if [ "$RUN_SETUP" -eq 1 ]; then
   if [ "$AUTO_YES" -eq 1 ]; then
     exec "$NODE_BIN" "$DEPLOYED_CLI" setup --yes --data-dir "$DATA_DIR"

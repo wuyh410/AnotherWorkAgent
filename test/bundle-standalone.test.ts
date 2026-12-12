@@ -60,7 +60,7 @@ describe("Zero-npm standalone single-file bundle (dist/awa.mjs)", () => {
       cwd: isolatedRoot,
       encoding: "utf8",
     }).trim();
-    expect(ver).toBe("0.5.0");
+    expect(ver).toBe(JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).version);
 
     // 2. Sync stable shim pointing directly at isolated app/awa.mjs
     execFileSync(process.execPath, [standaloneCli, "sync", "--data-dir", dataDir], {
@@ -90,6 +90,10 @@ describe("Zero-npm standalone single-file bundle (dist/awa.mjs)", () => {
       const htmlRes = await fetch(`${base}/`);
       expect(htmlRes.status).toBe(200);
       expect(await htmlRes.text()).toContain("后台 Agent 运行状态");
+
+      const logo = await fetch(base + "/awa-logo.svg");
+      expect(logo.headers.get("content-type")).toBe("image/svg+xml");
+      expect(await logo.text()).toContain("<svg");
 
       const cssRes = await fetch(`${base}/styles.css`);
       expect(cssRes.status).toBe(200);
@@ -124,21 +128,29 @@ describe("Zero-npm standalone single-file bundle (dist/awa.mjs)", () => {
     }
   });
 
-  it("exports portable bundle and standalone AGY/Codex plugin packs cleanly", () => {
+  it("exports one portable bundle and preserves other files in the output directory", () => {
     const outDir = makeTempDir("awa-release-");
+    fs.writeFileSync(path.join(outDir, "keep"), "keep");
     execFileSync(process.execPath, [path.join(repoRoot, "scripts", "pack-release.mjs"), "--out", outDir], {
       cwd: repoRoot,
       encoding: "utf8",
     });
 
     expect(fs.existsSync(path.join(outDir, "portable", "awa.mjs"))).toBe(true);
-    expect(fs.existsSync(path.join(outDir, "portable", "installers", "install.ps1"))).toBe(true);
-    expect(fs.existsSync(path.join(outDir, "portable", "installers", "install.sh"))).toBe(true);
+    expect(fs.existsSync(path.join(outDir, "portable", "install.ps1"))).toBe(true);
+    expect(fs.existsSync(path.join(outDir, "portable", "install.sh"))).toBe(true);
     expect(fs.existsSync(path.join(outDir, "portable", "plugins", "agy", "skills", "awa-ui", "SKILL.md"))).toBe(true);
 
-    expect(fs.existsSync(path.join(outDir, "plugins", "agy-plugin", "runtime", "awa.mjs"))).toBe(true);
-    expect(fs.existsSync(path.join(outDir, "plugins", "agy-plugin", "mcp_config.json"))).toBe(true);
-    expect(fs.existsSync(path.join(outDir, "plugins", "codex-plugin", "runtime", "awa.mjs"))).toBe(true);
-    expect(fs.existsSync(path.join(outDir, "plugins", "codex-plugin", ".mcp.json"))).toBe(true);
+    expect(fs.existsSync(path.join(outDir, "plugins"))).toBe(false);
+    expect(fs.readFileSync(path.join(outDir, "keep"), "utf8")).toBe("keep");
+    const archives = fs.readdirSync(outDir).filter(f => /\.(zip|tar\.gz)$/.test(f));
+    expect(archives).toHaveLength(2);
+    for (const file of archives) {
+      const useUnzip = process.platform !== "win32" && file.endsWith(".zip");
+      const files = execFileSync(useUnzip ? "unzip" : "tar", [useUnzip ? "-Z1" : "-tf", path.join(outDir, file)], { encoding: "utf8" });
+      expect(files).toContain("portable/plugins/codex/.codex-plugin/plugin.json");
+      expect(files).toContain("portable/install.ps1");
+      expect(files).toContain("portable/install.sh");
+    }
   });
 });

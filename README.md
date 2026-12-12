@@ -1,6 +1,6 @@
 # AnotherWorkAgent (`awa`)
 
-[![Version](https://img.shields.io/badge/version-0.5.0-6366f1.svg)](#)
+[![Version](https://img.shields.io/badge/version-0.6.0-6366f1.svg)](#)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-22c55e.svg)](#环境要求)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-38bdf8.svg)](#快速开始)
 [![Protocol](https://img.shields.io/badge/MCP-4%20Tools-0ea5e9.svg)](#mcp-原子工具)
@@ -14,10 +14,10 @@
 ## 核心特性
 
 - **双向原生 Subagent 协作**：在 AGY 中通过 `/awa-run` 调用 Codex（支持串行续跑同一会话与并行多开多个子代理），也可以在 Codex 中通过 `$awa-run` 反向调用 AGY。
-- **一键 TUI 交互接管**：通过 `/awa-tui` 或 `$awa-tui` 随时唤起目标 CLI 的原生交互终端（自动支持 Windows Terminal / PowerShell / tmux / macOS Terminal / Linux 常见终端），退出后静默回填 `sessionId`，方便后续继续衔接。
+- **一键 TUI 交互接管**：通过 `/awa-tui` 或 `$awa-tui` 随时唤起目标 CLI 的原生交互终端（自动支持 Windows Terminal / PowerShell / tmux / macOS Terminal / Linux 常见终端），已有会话沿用原 ID。新会话在正常退出且能唯一识别时回填 ID。
 - **按需后台运行看板（`/awa-ui` / `$awa-ui`）**：在任意宿主对话中直接输入命令，即可在后台静默拉起单实例本地 Web 控制台，实时查看正在后台运行的 Agent、最近调用记录、一键安装/更新/卸载插件以及管理本地路径配置。
 - **交互式安装向导**：内置原生键盘勾选 TUI（方向键 + 空格勾选 + 回车一键完成），自动探测本机 AGY 与 Codex 环境，无需记忆繁琐参数。
-- **严格用户显式控制**：所有命令均关闭模型隐式触发（`disable-model-invocation: true` / `allow_implicit_invocation: false`），绝不会在普通对话中擅自调用外部 CLI，失败也不自动重试。
+- **手动调用**：插件技能关闭隐式触发，默认由用户明确指定目标和任务。MCP 工具的调用权限仍由宿主管理。失败后交给用户决定是否重试。
 - **稳定垫片 + 极易扩展**：薄插件固定绑定本地稳定桥接入口，升级主程序无需重装插件；接入任何新的 CLI Agent 只需新增一个 Adapter 文件并注册一行，两端插件零改动。
 
 ---
@@ -64,43 +64,35 @@ flowchart LR
 - **Node.js >= 20**
 - 至少安装一个目标 CLI（如 `agy` 或 `codex`）
 
-### 1. 构建并安装（推荐）
+### 下载并安装
 
-克隆仓库并构建打包后，运行对应平台的一键安装脚本，即可直接进入键盘勾选 TUI 向导安装 AGY / Codex 插件：
+从 [GitHub Releases](https://github.com/wuyh410/AnotherWorkAgent/releases) 下载对应版本的便携包。Windows 选 `.zip`，Linux 或 macOS 选 `.tar.gz`。解压后进入 `portable` 目录。以下命令适用于 v0.6.0 起的目录结构。使用 v0.5.0 时，安装脚本位于 `installers/` 子目录。
 
-```bash
-git clone https://github.com/wuyh410/AnotherWorkAgent.git
-cd AnotherWorkAgent
-npm install
-npm run pack:release
-```
-
-- **Windows (PowerShell)**：
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File .\release\portable\installers\install.ps1
-  ```
-- **Linux / macOS (Shell)**：
-  ```bash
-  sh ./release/portable/installers/install.sh
-  ```
-
-> 如需免交互按自动探测结果直接安装，可附加 `-Yes`（Windows）或 `--yes`（Linux/macOS）。安装脚本将主程序部署至 `~/.another-work-agent/app/`，不会修改系统或 Shell 的 `PATH`。
-
-### 2. 独立便携包安装
-
-如果你已获取到打包好的 `release/portable/` 目录或压缩包，直接指向该目录/压缩包执行安装脚本即可：
+**Windows PowerShell**
 
 ```powershell
-# Windows
-powershell -ExecutionPolicy Bypass -File .\installers\install.ps1 -Source .\another-work-agent-portable.zip
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+**Linux / macOS**
 
 ```bash
-# Linux / macOS
-sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
+sh ./install.sh
 ```
 
----
+用方向键选择项目，空格勾选，回车安装。重启对应宿主后，在 AGY 中输入 `/awa-ui` 或在 Codex 中输入 `$awa-ui` 打开看板。安装过程不修改 PATH。
+
+| 选项 | Windows | Linux / macOS |
+|---|---|---|
+| 指定数据目录 | `-DataDir <目录>` | `--data-dir <目录>` |
+| 仅部署主程序 | `-NoSetup` | `--no-setup` |
+| 自动使用默认选项 | `-Yes` | `--yes` |
+
+再次配置时，Windows 运行 `& "$HOME\.another-work-agent\bin\awa.cmd" setup`，Linux / macOS 运行 `~/.another-work-agent/bin/awa setup`。如果安装时指定了目录，请使用该目录下的入口。
+
+### 从 v0.5.0 升级
+
+先在旧控制台点击“停止服务”，然后将新版本安装到同一数据目录，勾选已安装的插件进行更新。会话索引和配置会保留。升级前如曾手动修改插件模板，请先备份。旧版 AGY 插件需要更新一次才能生成卸载清单。
 
 ## 使用指南
 
@@ -111,7 +103,7 @@ sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
 | 场景 | AGY 命令 | Codex 命令 | 说明 |
 | :--- | :--- | :--- | :--- |
 | 派发子代理任务 | `... /awa-run` | `$awa-run agy ...` | 通过通用 `awa` Subagent 执行外部 CLI（支持串行续跑与并行多开） |
-| 唤起交互式终端交接 | `/awa-tui ...` | `$awa-tui agy ...` | 弹出原生终端接管任务，退出时自动记录新的 `sessionId` |
+| 唤起交互式终端交接 | `/awa-tui ...` | `$awa-tui agy ...` | 弹出原生终端接管任务，仅在唯一匹配时记录新会话 ID |
 | 打开后台监控 Web 看板 | `/awa-ui` | `$awa-ui` | 按需后台启动/复用单实例本地 Web 控制台并打开浏览器 |
 | 查看或关闭 Web 控制台 | `/awa-ui status` / `/awa-ui stop` | `$awa-ui status` / `$awa-ui stop` | 查询后台服务状态或优雅停止服务（也可在网页右上角直接停止） |
 
@@ -140,11 +132,15 @@ sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
 
 ---
 
+### 会话识别的边界
+
+优先传入目标 CLI 给出的 `sessionId`。Codex 新建 TUI 依赖本地 JSONL 的会话元数据，AGY 依赖新增的 CLI 历史和会话文件。缺少记录、目录不匹配、同目录并发或有多个候选时，ID 可能留空。此时请从宿主获取 ID 后显式续跑。
+
 ## 本地 Web 控制台
 
 输入 `/awa-ui` 或 `$awa-ui` 后，会在 `127.0.0.1` 的随机空闲端口启动带随机会话 Token 校验的单实例本地控制台（仅限本机访问）：
 
-1. **后台 Agent 运行状态**：每 2 秒自动刷新，展示当前正在后台运行的 Agent 及最近 30 条调用记录（来源 → 目标、模式 `run/tui`、工作目录、任务摘要、实时耗时、PID 存活检测），点击任意条目可展开查看 PID、Session ID 与输出摘要。
+1. **后台 Agent 运行状态**：每 2 秒自动刷新，展示当前正在后台运行的 Agent 及最近 30 条已结束记录（来源 → 目标、模式 `run/tui`、工作目录、任务摘要、实时耗时、PID 存活检测），点击任意条目可展开查看 PID、Session ID 与输出摘要。
 2. **薄封装插件管理**：实时显示 AGY 与 Codex 的 CLI 探测状态与已装插件版本，支持一键安装、更新或卸载（卸载默认保留历史会话与配置）。
 3. **基础路径配置**：可视化覆盖 `agy` / `codex` 可执行文件路径、AGY 插件目录与 `CODEX_HOME`，保存至 `~/.another-work-agent/config.json`。
 
@@ -157,7 +153,7 @@ sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
 | 工具名 | 作用 |
 | :--- | :--- |
 | `awa_run` | 以 headless 模式调用或续跑指定 CLI Agent，返回 `recordId`、`sessionId`、`exitCode` 与最终输出 |
-| `awa_tui` | 立即打开指定 CLI Agent 的交互式 TUI 终端窗口，退出时自动捕获并回填新 `sessionId` |
+| `awa_tui` | 立即打开指定 CLI Agent 的交互式 TUI 终端窗口，在退出时尝试识别新会话 ID |
 | `awa_sessions` | 查询当前已注册的全部可用 Agent 列表以及跨端会话映射记录 |
 | `awa_ui` | 打开（`open`）、查询（`status`）或停止（`stop`）本地单实例 Web 控制台，并返回当前活跃任务数 |
 
@@ -174,7 +170,7 @@ sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
 ├── config.json          # 可选路径配置（优先级：环境变量 > config.json > 自动探测）
 ├── runtime.json         # 当前主程序与 Node 路径指针
 ├── ui-daemon.json       # 单实例后台 Web 服务运行状态
-├── runs/                # 轻量后台运行记录（自动保留最近 30 条）
+├── runs/                # 轻量后台运行记录（全部未结束任务及最近 30 条已结束任务）
 └── sessions/            # 跨端会话映射索引
 ```
 
@@ -197,7 +193,7 @@ sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
 1. 在 `src/adapters/<name>.ts` 中实现 `CliAgentAdapter` 接口（`meta`、`resolveBinary()`、`runHeadless()`、`buildTuiCommand()` 以及可选的会话探测钩子）。
 2. 在 [src/adapters/registry.ts](src/adapters/registry.ts) 中注册一行：
    ```ts
-   registerAdapter(new YourCliAdapter());
+   registerAdapter("your-cli", ctx => new YourCliAdapter(ctx));
    ```
 
 重新执行 `npm run build` 后，所有宿主即可通过 `/awa-run <name>` 与 `/awa-tui <name>` 直接调用。
@@ -206,11 +202,13 @@ sh ./installers/install.sh --source ./another-work-agent-portable.tar.gz
 
 ## 本地开发与构建
 
+Windows 构建需要系统 tar.exe，Linux / macOS 构建与测试需要 tar、zip 和 unzip。请在仓库根目录执行以下命令。
+
 ```bash
-npm install             # 安装开发与构建依赖
+npm ci                  # 安装开发与构建依赖
 npm run build           # 编译 TypeScript 并打包单文件 dist/awa.mjs
 npm test                # 运行全部单元测试与独立打包集成测试
-npm run pack:release    # 导出 release/portable/ 与 release/plugins/{agy,codex}-plugin/
+npm run pack:release    # 导出 release/v0.6.0/portable/ 和 ZIP、tar.gz 压缩包
 npm run setup           # 本地运行交互式安装向导 TUI
 npm run ui              # 本地启动/唤出后台单实例 Web 控制台
 ```

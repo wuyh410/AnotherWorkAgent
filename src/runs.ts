@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveDataDir } from "./config.js";
 
-export type RunStatus = "running" | "done" | "failed" | "timed_out" | "orphaned";
+export type RunStatus = "starting" | "running" | "done" | "failed" | "timed_out" | "orphaned";
 
 export interface RunRecord {
   id: string;
@@ -30,6 +30,12 @@ export interface StartRunInput {
   cwd: string;
   summary: string;
   hostPid?: number;
+}
+
+export const STARTUP_TIMEOUT_MS = 60_000;
+
+function pending(r: RunRecord): boolean {
+  return r.status === "starting" || r.status === "running";
 }
 
 const MAX_FINISHED_RUNS = 30;
@@ -110,7 +116,7 @@ export class RunTracker {
       sessionId: input.sessionId,
       cwd: input.cwd,
       summary: truncateText(input.summary, 120) || `${input.agent} ${input.mode}`,
-      status: "running",
+      status: "starting",
       hostPid: input.hostPid ?? process.pid,
       startedAt: new Date().toISOString(),
     };
@@ -119,9 +125,10 @@ export class RunTracker {
 
   setPid(id: string, pid: number, hostPid?: number): RunRecord | undefined {
     const current = this.get(id);
-    if (!current) return undefined;
+    if (!current || !pending(current)) return undefined;
     return this.writeRecord({
       ...current,
+      status: "running",
       pid,
       ...(hostPid !== undefined ? { hostPid } : {}),
     });
@@ -130,7 +137,7 @@ export class RunTracker {
   finish(
     id: string,
     patch: {
-      status: Exclude<RunStatus, "running">;
+      status: Exclude<RunStatus, "starting" | "running">;
       exitCode?: number | null;
       sessionId?: string;
       outputSummary?: string;
@@ -150,11 +157,8 @@ export class RunTracker {
     return updated;
   }
 
-  /**
-   * Lists runs (active running tasks first, then newest startedAt first).
-   * Automatically reconciles stale "running" records whose child PID & host PID are no longer alive.
-   */
-  list(limit = MAX_FINISHED_RUNS): RunRecord[] {
+  /** Return every pending run plus at most limit finished runs (0 = unlimited). */
+  list(limit = MAX_FINISHED_RUNS, completingId?: string): RunRecord[] {
     if (!fs.existsSync(this.runsDir)) {
       return [];
     }
@@ -170,29 +174,36 @@ export class RunTracker {
         continue;
       }
 
-      if (rec.status === "running") {
-        const pidChecked = rec.pid !== undefined ? isPidAlive(rec.pid) : undefined;
-        const hostAlive = rec.hostPid !== undefined ? isPidAlive(rec.hostPid) : false;
-        const stillAlive = pidChecked !== undefined ? pidChecked : hostAlive;
-        if (!stillAlive) {
-          rec = this.writeRecord({
-            ...rec,
-            status: "orphaned",
-            finishedAt: rec.finishedAt || new Date().toISOString(),
-          });
+      if (rec.id !== completingId && pending(rec)) {
+        const expired = Date.now() - Date.parse(rec.startedAt) > STARTUP_TIMEOUT_MS;
+        const starting = rec.status === "starting" || !rec.pid;
+        const stale = starting ? expired : !isPidAlive(rec.pid);
+        if (stale) {
+          // The wrapper may have written its final state during the PID check.
+          const latest = this.get(rec.id);
+          if (!latest) continue;
+          if (latest.status !== rec.status || latest.pid !== rec.pid) {
+            rec = latest;
+          } else {
+            rec = this.writeRecord({
+              ...rec,
+              status: starting ? "failed" : "orphaned",
+              outputSummary: starting ? "CLI did not start within 60 seconds" : undefined,
+              finishedAt: new Date().toISOString(),
+            });
+          }
         }
       }
       records.push(rec);
     }
 
     records.sort((a, b) => {
-      if (a.status === "running" && b.status !== "running") return -1;
-      if (a.status !== "running" && b.status === "running") return 1;
-      return (b.startedAt || "").localeCompare(a.startedAt || "");
+      if (pending(a) !== pending(b)) return pending(a) ? -1 : 1;
+      return (b.finishedAt || b.startedAt || "").localeCompare(a.finishedAt || a.startedAt || "");
     });
 
     if (limit > 0) {
-      return records.slice(0, limit);
+      return records.slice(0, records.filter(pending).length + limit);
     }
     return records;
   }
@@ -204,7 +215,7 @@ export class RunTracker {
     const all = this.list(0);
     let removed = 0;
     for (const rec of all) {
-      if (rec.status !== "running") {
+      if (!pending(rec)) {
         const target = this.filePath(rec.id);
         if (fs.existsSync(target)) {
           fs.rmSync(target, { force: true });
@@ -219,7 +230,7 @@ export class RunTracker {
     if (!fs.existsSync(this.runsDir)) {
       return;
     }
-    const finished = this.list(0).filter((r) => r.status !== "running");
+    const finished = this.list(0).filter((r) => !pending(r));
     if (finished.length <= maxFinished) {
       return;
     }

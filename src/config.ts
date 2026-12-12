@@ -69,7 +69,7 @@ export function getPackageInfo(): PackageInfo {
   let version =
     typeof __AWA_BUNDLED_VERSION__ === "string" && __AWA_BUNDLED_VERSION__.length > 0
       ? __AWA_BUNDLED_VERSION__
-      : "0.5.0";
+      : "0.6.0";
 
   if (fs.existsSync(pkgPath)) {
     try {
@@ -149,7 +149,7 @@ export function saveConfig(patch: AwaConfig, dataDir?: string): AwaConfig {
   return cleaned;
 }
 
-export function resolveAgyPluginDir(dataDir?: string, explicitDir?: string): string {
+export function resolveAgyPluginDir(dataDir?: string, explicitDir?: string, cfg = loadConfig(dataDir)): string {
   if (explicitDir && explicitDir.trim().length > 0) {
     return path.resolve(explicitDir.trim());
   }
@@ -157,14 +157,13 @@ export function resolveAgyPluginDir(dataDir?: string, explicitDir?: string): str
   if (envDir) {
     return path.resolve(envDir);
   }
-  const cfg = loadConfig(dataDir);
   if (cfg.agyPluginDir) {
     return path.resolve(cfg.agyPluginDir);
   }
   return path.join(os.homedir(), ".gemini", "config", "plugins", "another-work-agent");
 }
 
-export function resolveCodexHome(dataDir?: string, explicitDir?: string): string {
+export function resolveCodexHome(dataDir?: string, explicitDir?: string, cfg = loadConfig(dataDir)): string {
   if (explicitDir && explicitDir.trim().length > 0) {
     return path.resolve(explicitDir.trim());
   }
@@ -172,11 +171,43 @@ export function resolveCodexHome(dataDir?: string, explicitDir?: string): string
   if (envDir) {
     return path.resolve(envDir);
   }
-  const cfg = loadConfig(dataDir);
   if (cfg.codexHome) {
     return path.resolve(cfg.codexHome);
   }
   return path.join(os.homedir(), ".codex");
+}
+
+export interface RuntimeContext extends PackageInfo {
+  dataDir: string;
+  agyPluginDir: string;
+  codexHome: string;
+  agyBin: string;
+  codexBin: string;
+}
+
+function resolveBinary(name: string, override: string | undefined, candidates: string[]): string {
+  if (override) return override;
+  return (process.platform === "win32" && candidates.find(candidate => fs.existsSync(candidate))) || name;
+}
+
+// Capture one configuration per operation so long-running MCP servers see UI edits.
+export function runtimeContext(dataDir?: string): RuntimeContext {
+  const root = resolveDataDir(dataDir);
+  const cfg = loadConfig(root);
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+  return {
+    ...getPackageInfo(),
+    dataDir: root,
+    agyPluginDir: resolveAgyPluginDir(root, undefined, cfg),
+    codexHome: resolveCodexHome(root, undefined, cfg),
+    agyBin: resolveBinary("agy", sanitizeOptionalString(process.env.AWA_AGY_BIN) || cfg.agyBin, [
+      path.join(local, "agy", "bin", "agy.exe"),
+    ]),
+    codexBin: resolveBinary("codex", sanitizeOptionalString(process.env.AWA_CODEX_BIN) || cfg.codexBin, [
+      path.join(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe"),
+      path.join(os.homedir(), ".cargo", "bin", "codex.exe"),
+    ]),
+  };
 }
 
 const BRIDGE_MJS_SOURCE = `#!/usr/bin/env node
@@ -204,6 +235,7 @@ if (!cliPath || !fs.existsSync(cliPath)) {
   process.exit(1);
 }
 
+process.env.AWA_DATA_DIR = path.dirname(runtimeFile);
 await import(pathToFileURL(cliPath).href);
 `;
 

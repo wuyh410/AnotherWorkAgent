@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { getAdapter, listRegisteredAgents } from "../src/adapters/registry.js";
+import { getAdapter, listRegisteredAgents, registerAdapter } from "../src/adapters/registry.js";
+import { CodexAdapter } from "../src/adapters/codex.js";
+import { saveConfig } from "../src/config.js";
+import { RunTracker } from "../src/runs.js";
 import { createMcpServer } from "../src/mcp/server.js";
 import { SessionStore } from "../src/store.js";
 
@@ -30,7 +33,7 @@ afterEach(() => {
   }
 });
 
-describe("MCP server (v0.5 minimal 4-tool relay)", () => {
+describe("MCP server (minimal 4-tool relay)", () => {
   it("exposes awa_run, awa_tui, awa_sessions, and awa_ui, dynamically lists agents, and manages Web UI daemon", async () => {
     const dataDir = makeTempDir("awa-mcp-data-");
     const workspaceDir = makeTempDir("awa-mcp-ws-");
@@ -119,7 +122,7 @@ describe("MCP server (v0.5 minimal 4-tool relay)", () => {
   });
 });
 
-describe("v0.5 plugin bundle contracts (universal awa subagent + 3 manual commands)", () => {
+describe("plugin bundle contracts (universal awa subagent + 3 manual commands)", () => {
   const commands = ["awa-run", "awa-tui", "awa-ui"];
 
   it("ships universal awa.md subagent and 3 manual-only skills in AGY plugin", () => {
@@ -167,4 +170,48 @@ describe("v0.5 plugin bundle contracts (universal awa subagent + 3 manual comman
     expect(toml).toContain('name = "awa"');
     expect(toml).toContain("awa_run");
   });
+});
+
+it("runs a local test CLI via MCP, refreshes settings and removes last-message files", async () => {
+  const dataDir = makeTempDir("awa-run-integration-");
+  const store = new SessionStore(dataDir);
+  const tracker = new RunTracker(dataDir);
+  const server = createMcpServer(dataDir);
+  const client = new Client({ name: "test-client", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  try {
+    const script = path.join(dataDir, "fake.cjs");
+    fs.writeFileSync(script, [
+      "const fs = require('fs');",
+      "const input = fs.readFileSync(0, 'utf8');",
+      "fs.writeFileSync(process.argv[2], input + ' ' + process.env.CODEX_HOME);",
+      "console.log(JSON.stringify({type:'thread.started', thread_id:'example'}));",
+    ].join("\n"));
+    class FakeCodex extends CodexAdapter {
+      override buildHeadlessArgs(req: { cwd: string; lastMessageFile?: string }) {
+        return [script, req.lastMessageFile!];
+      }
+      override resolveBinary() { return process.execPath; }
+    }
+    registerAdapter("test-codex", ctx => new FakeCodex(ctx));
+    for (const name of ["one", "two"]) {
+      const codexHome = path.join(dataDir, name);
+      saveConfig({ codexHome }, dataDir);
+      const response = await client.callTool({
+        name: "awa_run",
+        arguments: { agent: "test-codex", cwd: dataDir, prompt: "hello" },
+      });
+      expect(response.isError).toBeFalsy();
+      const payload = JSON.parse((response.content as Array<{ text: string }>)[0].text);
+      expect(payload.output).toBe("hello " + (process.env.CODEX_HOME || codexHome));
+      expect(payload.sessionId).toBe("example");
+      expect(store.get(payload.recordId)?.sessionId).toBe("example");
+      expect(fs.readdirSync(store.tmpDir)).toEqual([]);
+    }
+    expect(tracker.list().map(item => item.status)).toEqual(["done", "done"]);
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });

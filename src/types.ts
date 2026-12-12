@@ -53,7 +53,16 @@ export interface HeadlessRunResult {
   eventsCount: number;
 }
 
-export interface TuiCommandSpec {
+export interface TuiCommandRequest {
+  cwd: string;
+  prompt?: string;
+  sessionId?: string;
+  model?: string;
+  extraArgs?: string[];
+  promptFile?: string;
+}
+
+export interface CliCommand {
   command: string;
   args: string[];
   cwd: string;
@@ -64,14 +73,7 @@ export interface CliAgentAdapter {
   readonly meta: AdapterMeta;
   resolveBinary(): string;
   runHeadless(req: HeadlessRunRequest): Promise<HeadlessRunResult>;
-  buildTuiCommand(params: {
-    prompt?: string;
-    cwd: string;
-    model?: string;
-    sessionId?: string;
-    extraArgs?: string[];
-    promptFile?: string;
-  }): TuiCommandSpec;
+  buildTuiCommand(params: TuiCommandRequest): CliCommand;
   snapshotSessionState?(): Promise<unknown>;
   detectNewSessionId?(beforeSnapshot: unknown, cwd: string): Promise<string | undefined>;
 }

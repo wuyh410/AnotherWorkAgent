@@ -1,14 +1,11 @@
+import { installAgyFiles, uninstallAgyFiles } from "./agy-files.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { AgyAdapter } from "./adapters/agy.js";
-import { CodexAdapter } from "./adapters/codex.js";
 import {
+  runtimeContext,
   getMcpBridgeSpec,
-  getPackageInfo,
-  resolveAgyPluginDir,
-  resolveCodexHome,
-  resolveDataDir,
+  type RuntimeContext,
   syncRuntimeShim,
 } from "./config.js";
 
@@ -40,6 +37,19 @@ export interface PluginActionResult {
   targetDir: string;
   message: string;
   status: PluginStatusInfo;
+}
+
+function pluginContext(opts: PluginActionOptions): RuntimeContext {
+  const ctx = runtimeContext(opts.dataDir);
+  if (opts.agyPluginDir?.trim()) ctx.agyPluginDir = path.resolve(opts.agyPluginDir.trim());
+  if (opts.codexHome?.trim()) ctx.codexHome = path.resolve(opts.codexHome.trim());
+  return ctx;
+}
+
+function matchesTemplate(file: string, template: string): boolean {
+  if (!fs.existsSync(file) || !fs.existsSync(template)) return false;
+  const stat = fs.lstatSync(file);
+  return stat.isFile() && stat.nlink === 1 && fs.readFileSync(file).equals(fs.readFileSync(template));
 }
 
 function copyDirRecursive(src: string, dst: string): void {
@@ -87,6 +97,7 @@ export function isBinaryAvailable(bin: string): boolean {
 function execExternalCli(
   bin: string,
   args: string[],
+  codexHome: string,
   options: { ignoreErrors?: boolean; inheritStdio?: boolean } = {}
 ): void {
   const isWindowsBatch =
@@ -95,6 +106,7 @@ function execExternalCli(
   const cmdArgs = isWindowsBatch ? ["/d", "/s", "/c", bin, ...args] : args;
   try {
     execFileSync(cmd, cmdArgs, {
+      env: { ...process.env, CODEX_HOME: codexHome },
       stdio: options.inheritStdio ? "inherit" : "pipe",
       windowsHide: true,
       shell: false,
@@ -111,8 +123,8 @@ function readJsonVersion(filePath: string): string | undefined {
     return undefined;
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as { version?: unknown };
-    return typeof parsed.version === "string" ? parsed.version : undefined;
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as { name?: string; version?: unknown };
+    return parsed.name === "another-work-agent" && typeof parsed.version === "string" ? parsed.version : undefined;
   } catch {
     return undefined;
   }
@@ -128,7 +140,7 @@ function checkUsesStableShim(mcpFilePath: string, expectedShimPath: string): boo
     };
     const bridge = parsed.mcpServers?.["another-work-agent-bridge"];
     if (!bridge) return false;
-    const norm = (p: string) => path.resolve(p).replace(/\\/g, "/").toLowerCase();
+    const norm = (p: string) => process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p);
     const expected = norm(expectedShimPath);
     if (bridge.command && norm(bridge.command) === expected) {
       return true;
@@ -142,30 +154,15 @@ function checkUsesStableShim(mcpFilePath: string, expectedShimPath: string): boo
   }
 }
 
-function resolveCliBin(host: PluginHostId, dataDir?: string): string {
-  const prev = process.env.AWA_DATA_DIR;
-  if (dataDir) {
-    process.env.AWA_DATA_DIR = resolveDataDir(dataDir);
-  }
-  try {
-    return host === "agy" ? new AgyAdapter().resolveBinary() : new CodexAdapter().resolveBinary();
-  } finally {
-    if (dataDir) {
-      if (prev === undefined) delete process.env.AWA_DATA_DIR;
-      else process.env.AWA_DATA_DIR = prev;
-    }
-  }
-}
-
 export function getPluginStatus(host: PluginHostId, opts: PluginActionOptions = {}): PluginStatusInfo {
-  const pkg = getPackageInfo();
-  const dataRoot = resolveDataDir(opts.dataDir);
+  const pkg = pluginContext(opts);
+  const dataRoot = pkg.dataDir;
   const bridge = getMcpBridgeSpec(dataRoot);
-  const cliBinary = resolveCliBin(host, dataRoot);
+  const cliBinary = pkg[host === "agy" ? "agyBin" : "codexBin"];
   const cliAvailable = isBinaryAvailable(cliBinary);
 
   if (host === "agy") {
-    const targetDir = resolveAgyPluginDir(dataRoot, opts.agyPluginDir);
+    const targetDir = pkg.agyPluginDir;
     const manifestPath = path.join(targetDir, "plugin.json");
     const mcpPath = path.join(targetDir, "mcp_config.json");
     const installedVersion = readJsonVersion(manifestPath);
@@ -200,7 +197,7 @@ export function getPluginStatus(host: PluginHostId, opts: PluginActionOptions = 
   }
 
   // Codex
-  const codexHome = resolveCodexHome(dataRoot, opts.codexHome);
+  const codexHome = pkg.codexHome;
   const marketplaceRoot = path.join(dataRoot, "codex-marketplace");
   const stagedPluginDir = path.join(marketplaceRoot, "plugins", "another-work-agent");
   const manifestPath = path.join(stagedPluginDir, ".codex-plugin", "plugin.json");
@@ -208,7 +205,7 @@ export function getPluginStatus(host: PluginHostId, opts: PluginActionOptions = 
   const awaAgentPath = path.join(codexHome, "agents", "awa.toml");
 
   const installedVersion = readJsonVersion(manifestPath);
-  const hasAgent = fs.existsSync(awaAgentPath);
+  const hasAgent = matchesTemplate(awaAgentPath, path.join(stagedPluginDir, "agents", "awa.toml"));
   const usesStableShim = checkUsesStableShim(mcpPath, bridge.shimPath);
 
   let state: PluginStatusState = "not_installed";
@@ -250,8 +247,8 @@ export function installPlugin(
   host: PluginHostId,
   opts: PluginActionOptions & { inheritStdio?: boolean } = {}
 ): PluginActionResult {
-  const pkg = getPackageInfo();
-  const dataRoot = resolveDataDir(opts.dataDir);
+  const pkg = pluginContext(opts);
+  const dataRoot = pkg.dataDir;
   if (!fs.existsSync(pkg.cliPath)) {
     throw new Error(`Build output missing: ${pkg.cliPath}. Run "npm run build" first.`);
   }
@@ -268,33 +265,9 @@ export function installPlugin(
 
   if (host === "agy") {
     const srcPluginDir = path.join(pkg.pluginsDir, "agy");
-    const targetDir = resolveAgyPluginDir(dataRoot, opts.agyPluginDir);
+    const targetDir = pkg.agyPluginDir;
 
-    // Sync in-place to avoid removing locked targetDir on Windows
-    fs.mkdirSync(targetDir, { recursive: true });
-    const staleEntries = [
-      path.join(targetDir, "hooks.json"),
-      path.join(targetDir, "agents", "codex.md"),
-      path.join(targetDir, "skills", "codex-subagent"),
-      path.join(targetDir, "skills", "codex-handoff"),
-      path.join(targetDir, "skills", "awa-delegate"),
-      path.join(targetDir, "skills", "awa-handoff"),
-      path.join(targetDir, "skills", "awa-request-review"),
-      path.join(targetDir, "skills", "awa-review"),
-      path.join(targetDir, "skills", "awa-status"),
-    ];
-    for (const stale of staleEntries) {
-      if (fs.existsSync(stale)) {
-        fs.rmSync(stale, { recursive: true, force: true });
-      }
-    }
-
-    copyDirRecursive(srcPluginDir, targetDir);
-    fs.writeFileSync(
-      path.join(targetDir, "mcp_config.json"),
-      JSON.stringify(mcpPayload, null, 2) + "\n",
-      "utf8"
-    );
+    installAgyFiles(srcPluginDir, targetDir, JSON.stringify(mcpPayload, null, 2) + "\n");
 
     const status = getPluginStatus("agy", opts);
     return {
@@ -309,12 +282,11 @@ export function installPlugin(
   // Codex installation
   const srcCodexPluginDir = path.join(pkg.pluginsDir, "codex");
   const srcAgentsDir = path.join(srcCodexPluginDir, "agents");
-  const codexHome = resolveCodexHome(dataRoot, opts.codexHome);
-  const targetSkillsDir = path.join(codexHome, "skills");
+  const codexHome = pkg.codexHome;
   const targetAgentsDir = path.join(codexHome, "agents");
   const marketplaceRoot = path.join(dataRoot, "codex-marketplace");
   const stagedPluginDir = path.join(marketplaceRoot, "plugins", "another-work-agent");
-  const codexBin = resolveCliBin("codex", dataRoot);
+  const codexBin = pkg.codexBin;
 
   if (!isBinaryAvailable(codexBin)) {
     throw new Error(
@@ -322,6 +294,12 @@ export function installPlugin(
     );
   }
 
+  const agentFile = path.join(targetAgentsDir, "awa.toml");
+  if (fs.existsSync(agentFile)
+      && !matchesTemplate(agentFile, path.join(stagedPluginDir, "agents", "awa.toml"))
+      && !matchesTemplate(agentFile, path.join(srcAgentsDir, "awa.toml"))) {
+    throw new Error("Preserving an existing, unrecognized agent file: " + agentFile);
+  }
   if (fs.existsSync(marketplaceRoot)) {
     fs.rmSync(marketplaceRoot, { recursive: true, force: true });
   }
@@ -360,38 +338,18 @@ export function installPlugin(
     "utf8"
   );
 
-  // Clean legacy loose skills / old agent TOMLs / duplicate MCP entries
-  for (const looseSkill of [
-    "awa-delegate",
-    "awa-handoff",
-    "awa-request-review",
-    "awa-status",
-    "awa-run",
-    "awa-tui",
-    "awa-review",
-  ]) {
-    const p = path.join(targetSkillsDir, looseSkill);
-    if (fs.existsSync(p)) {
-      fs.rmSync(p, { recursive: true, force: true });
-    }
-  }
-  const oldAgyAgent = path.join(targetAgentsDir, "agy.toml");
-  if (fs.existsSync(oldAgyAgent)) {
-    fs.rmSync(oldAgyAgent, { force: true });
-  }
-
-  execExternalCli(codexBin, ["mcp", "remove", "another-work-agent-bridge"], { ignoreErrors: true });
-  execExternalCli(codexBin, ["plugin", "remove", "another-work-agent@another-work-agent"], {
+  execExternalCli(codexBin, ["mcp", "remove", "another-work-agent-bridge"], codexHome, { ignoreErrors: true });
+  execExternalCli(codexBin, ["plugin", "remove", "another-work-agent@another-work-agent"], codexHome, {
     ignoreErrors: true,
   });
-  execExternalCli(codexBin, ["plugin", "marketplace", "remove", "another-work-agent"], {
+  execExternalCli(codexBin, ["plugin", "marketplace", "remove", "another-work-agent"], codexHome, {
     ignoreErrors: true,
   });
 
-  execExternalCli(codexBin, ["plugin", "marketplace", "add", marketplaceRoot], {
+  execExternalCli(codexBin, ["plugin", "marketplace", "add", marketplaceRoot], codexHome, {
     inheritStdio: opts.inheritStdio,
   });
-  execExternalCli(codexBin, ["plugin", "add", "another-work-agent@another-work-agent"], {
+  execExternalCli(codexBin, ["plugin", "add", "another-work-agent@another-work-agent"], codexHome, {
     inheritStdio: opts.inheritStdio,
   });
 
@@ -414,45 +372,16 @@ export function installPlugin(
   };
 }
 
-function removeDirBestEffort(targetDir: string): void {
-  if (!fs.existsSync(targetDir)) {
-    return;
-  }
-  try {
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    return;
-  } catch {
-    // On Windows, a running host IDE may hold an open watcher handle on a subdirectory.
-    // Recursively remove all files and unlocked subdirectories so the plugin is cleanly disabled.
-  }
-  for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
-    const full = path.join(targetDir, entry.name);
-    if (entry.isDirectory()) {
-      removeDirBestEffort(full);
-    } else {
-      try {
-        fs.rmSync(full, { force: true });
-      } catch {
-        // ignore locked file
-      }
-    }
-  }
-  try {
-    fs.rmdirSync(targetDir);
-  } catch {
-    // directory handle still held by running host
-  }
-}
-
 export function uninstallPlugin(
   host: PluginHostId,
   opts: PluginActionOptions = {}
 ): PluginActionResult {
-  const dataRoot = resolveDataDir(opts.dataDir);
+  const pkg = pluginContext(opts);
+  const dataRoot = pkg.dataDir;
 
   if (host === "agy") {
-    const targetDir = resolveAgyPluginDir(dataRoot, opts.agyPluginDir);
-    removeDirBestEffort(targetDir);
+    const targetDir = pkg.agyPluginDir;
+    uninstallAgyFiles(path.join(pkg.pluginsDir, "agy"), targetDir);
     const status = getPluginStatus("agy", opts);
     return {
       host: "agy",
@@ -464,21 +393,22 @@ export function uninstallPlugin(
   }
 
   // Codex uninstall
-  const codexHome = resolveCodexHome(dataRoot, opts.codexHome);
+  const codexHome = pkg.codexHome;
   const marketplaceRoot = path.join(dataRoot, "codex-marketplace");
   const awaAgentPath = path.join(codexHome, "agents", "awa.toml");
-  const codexBin = resolveCliBin("codex", dataRoot);
+  const codexBin = pkg.codexBin;
 
   if (isBinaryAvailable(codexBin)) {
-    execExternalCli(codexBin, ["plugin", "remove", "another-work-agent@another-work-agent"], {
+    execExternalCli(codexBin, ["plugin", "remove", "another-work-agent@another-work-agent"], codexHome, {
       ignoreErrors: true,
     });
-    execExternalCli(codexBin, ["plugin", "marketplace", "remove", "another-work-agent"], {
+    execExternalCli(codexBin, ["plugin", "marketplace", "remove", "another-work-agent"], codexHome, {
       ignoreErrors: true,
     });
   }
 
-  if (fs.existsSync(awaAgentPath)) {
+  const stagedAgent = path.join(marketplaceRoot, "plugins", "another-work-agent", "agents", "awa.toml");
+  if (matchesTemplate(awaAgentPath, stagedAgent)) {
     fs.rmSync(awaAgentPath, { force: true });
   }
   if (fs.existsSync(marketplaceRoot)) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { listRegisteredAgents } from "./adapters/registry.js";
-import { getMcpBridgeSpec, getPackageInfo, resolveDataDir, syncRuntimeShim } from "./config.js";
+import { runtimeContext, getMcpBridgeSpec, getPackageInfo, resolveDataDir, syncRuntimeShim } from "./config.js";
 import { startMcpServer } from "./mcp/server.js";
 import {
   getAllPluginStatuses,
@@ -71,7 +71,7 @@ function printHelp(): void {
       "  awa sessions [--data-dir <dir>]                     List registered agents and recent sessions",
       "  awa sync [--data-dir <dir>]                         Refresh stable runtime shim (~/.another-work-agent/bin)",
       "  awa mcp [--data-dir <dir>]                          Start the shared MCP relay server (stdio)",
-      "  awa tui-run <recordId> [--data-dir <dir>]           Run a silent TUI launch wrapper",
+      "  awa tui-run <runId> [--data-dir <dir>]              Run a silent TUI launch wrapper",
     ].join("\n")
   );
 }
@@ -164,6 +164,12 @@ async function main(): Promise<void> {
 
     case "stop": {
       const res = await stopUiDaemon(dataDir);
+      if (!res.stopped && res.reason !== "not_running" && res.reason !== "already_exited") {
+        process.exitCode = 1;
+        if (jsonOutput) console.log(JSON.stringify(res));
+        else console.error("Could not stop Web console:", res.reason);
+        return;
+      }
       if (jsonOutput) {
         console.log(JSON.stringify(res, null, 2));
         return;
@@ -299,18 +305,18 @@ async function main(): Promise<void> {
     }
 
     case "tui-run": {
-      const recordId = argv[1];
-      if (!recordId) {
-        console.error("Usage: awa tui-run <recordId> [--data-dir <dir>]");
+      const runId = argv[1];
+      if (!runId) {
+        console.error("Usage: awa tui-run <runId> [--data-dir <dir>]");
         process.exit(1);
       }
-      const code = await runTuiTaskWrapper(recordId, dataDir);
+      const code = await runTuiTaskWrapper(runId, dataDir);
       process.exit(code);
     }
 
     case "sessions": {
       const store = new SessionStore(dataDir);
-      const agents = listRegisteredAgents().map((a) => a.name);
+      const agents = listRegisteredAgents(runtimeContext(dataDir)).map((a) => a.name);
       console.log(`Available agents: ${agents.join(", ")}`);
       const sessions = store.list({ limit: 20 });
       if (sessions.length === 0) {

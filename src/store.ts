@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { RunTracker } from "./runs.js";
 import type { AgentName, SessionRecord, TuiLaunchSpec } from "./types.js";
 
 /**
@@ -41,7 +42,7 @@ export class SessionStore {
 
   ensureDirs(): void {
     fs.mkdirSync(this.sessionsDir, { recursive: true });
-    fs.mkdirSync(this.tmpDir, { recursive: true });
+    fs.mkdirSync(this.tmpDir, { recursive: true, mode: 0o700 });
   }
 
   private recordPath(id: string): string {
@@ -81,7 +82,7 @@ export class SessionStore {
 
   findBySessionId(agent: AgentName, sessionId: string): SessionRecord | undefined {
     const normalizedAgent = agent.toLowerCase();
-    return this.list({ agent: normalizedAgent, limit: 200 }).find(
+    return this.list({ agent: normalizedAgent }).find(
       (r) => r.sessionId === sessionId
     );
   }
@@ -121,8 +122,8 @@ export class SessionStore {
 
   writeTuiLaunchSpec(spec: TuiLaunchSpec): string {
     this.ensureDirs();
-    const filePath = this.launchSpecPath(spec.recordId);
-    fs.writeFileSync(filePath, JSON.stringify(spec, null, 2), "utf8");
+    const filePath = this.launchSpecPath(spec.runId ?? spec.recordId);
+    fs.writeFileSync(filePath, JSON.stringify(spec, null, 2), { mode: 0o600 });
     return filePath;
   }
 
@@ -138,11 +139,37 @@ export class SessionStore {
     }
   }
 
+  cleanupExpired(tracker: RunTracker): void {
+    if (!fs.existsSync(this.tmpDir)) return;
+    const cutoff = Date.now() - 24 * 3600_000;
+    for (const entry of fs.readdirSync(this.tmpDir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const match = /^(?:last-|prompt-|tui-launch-)((?:run-)?[\w-]+-\d{14}-[a-f0-9]{6})(?:-\d+)?\.(?:txt|md|json)$/.exec(entry.name);
+      if (!match) continue;
+      const file = path.join(this.tmpDir, entry.name);
+      try {
+        if (fs.statSync(file).mtimeMs >= cutoff) continue;
+        const run = tracker.get(match[1]);
+        if (run && (run.status === "running" || run.status === "starting")) continue;
+        fs.unlinkSync(file);
+      } catch { /* A concurrent wrapper may own or have removed this file. */ }
+    }
+  }
+
+  removeLaunchSpec(id: string): void {
+    removeTemporaryFile(this.launchSpecPath(id));
+  }
+
   writeTransientPromptFile(recordId: string, prompt: string): string {
     this.ensureDirs();
     const safeId = recordId.replace(/[^a-zA-Z0-9._-]/g, "_");
     const filePath = path.join(this.tmpDir, `prompt-${safeId}.md`);
-    fs.writeFileSync(filePath, prompt, "utf8");
+    fs.writeFileSync(filePath, prompt, { mode: 0o600 });
     return filePath;
   }
+}
+
+export function removeTemporaryFile(file?: string): void {
+  if (!file) return;
+  try { fs.rmSync(file, { force: true }); } catch { /* Retry on later startup. */ }
 }

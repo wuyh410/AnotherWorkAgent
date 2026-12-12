@@ -1,121 +1,79 @@
 import { spawn } from "node:child_process";
 import { getAdapter } from "../adapters/registry.js";
-import { RunTracker } from "../runs.js";
-import { SessionStore } from "../store.js";
+import { runtimeContext } from "../config.js";
+import { RunTracker, STARTUP_TIMEOUT_MS } from "../runs.js";
+import { normalizePathKey, removeTemporaryFile, SessionStore } from "../store.js";
 
-/**
- * Silent TUI launch wrapper:
- * Reads the transient TuiLaunchSpec, spawns the target CLI interactively,
- * updates lightweight background RunTracker status, and silently records any newly created sessionId upon exit.
- */
-export async function runTuiTaskWrapper(recordId: string, dataDir?: string): Promise<number> {
-  const store = new SessionStore(dataDir);
-  const runTracker = new RunTracker(store.rootDir);
-  const spec = store.readTuiLaunchSpec(recordId);
-  const record = store.get(recordId);
-
-  if (!spec && !record) {
-    console.error(`[AnotherWorkAgent] Launch record not found: ${recordId} (dataDir: ${store.rootDir})`);
+/** The launch ID belongs to this invocation, even when two TUIs resume the same record. */
+export async function runTuiTaskWrapper(launchId: string, dataDir?: string): Promise<number> {
+  const ctx = runtimeContext(dataDir);
+  const store = new SessionStore(ctx.dataDir);
+  const tracker = new RunTracker(ctx.dataDir);
+  const spec = store.readTuiLaunchSpec(launchId);
+  if (!spec || spec.runId !== launchId) {
+    if (tracker.get(launchId)?.status === "starting") {
+      tracker.finish(launchId, { status: "failed", outputSummary: "Missing or invalid launch request" });
+    }
+    console.error("[AnotherWorkAgent] Missing TUI launch request:", launchId);
     return 1;
   }
-
-  const agent = spec?.agent || record!.agent;
-  const cwd = spec?.cwd || record!.cwd;
-  const sessionId = spec?.sessionId || record?.sessionId;
-  const prompt = spec?.prompt;
-  const adapter = getAdapter(agent);
-
-  const runId =
-    spec?.runId && runTracker.get(spec.runId)
-      ? spec.runId
-      : runTracker.start({
-          mode: "tui",
-          agent,
-          originAgent: spec?.originAgent || record?.originAgent,
-          sessionId,
-          cwd,
-          summary: record?.label || prompt || `${agent} TUI`,
-          hostPid: process.pid,
-        }).id;
-
-  const promptFile =
-    prompt && prompt.length > 1200 ? store.writeTransientPromptFile(recordId, prompt) : undefined;
-
-  const beforeSnapshot = adapter.snapshotSessionState
-    ? await adapter.snapshotSessionState()
-    : undefined;
-
-  const tuiSpec = adapter.buildTuiCommand({
-    prompt,
-    cwd,
-    model: spec?.model,
-    sessionId,
-    extraArgs: spec?.extraArgs,
-    promptFile,
-  });
-
-  const spawnResult = await new Promise<{ status: number | null; error?: Error }>((resolve) => {
-    const child = spawn(tuiSpec.command, tuiSpec.args, {
-      cwd: tuiSpec.cwd,
-      stdio: "inherit",
-      shell: false,
-      env: {
-        ...process.env,
-        ...(tuiSpec.env ?? {}),
-        AWA_RECORD_ID: recordId,
-        AWA_DATA_DIR: store.rootDir,
-        ...(spec?.originAgent ? { AWA_ORIGIN_AGENT: spec.originAgent } : {}),
-        ...(spec?.originSessionId ? { AWA_ORIGIN_SESSION_ID: spec.originSessionId } : {}),
-      },
-    });
-
-    if (child.pid) {
-      runTracker.setPid(runId, child.pid, process.pid);
+  const { runId, recordId, sessionId, cwd, prompt } = spec;
+  const run = tracker.get(runId);
+  store.removeLaunchSpec(launchId);
+  if (!run || run.status !== "starting") return 1;
+  let promptFile: string | undefined;
+  try {
+    if (Date.now() - Date.parse(run.startedAt) > STARTUP_TIMEOUT_MS) {
+      throw new Error("TUI launch request expired");
     }
-
-    child.on("error", (error) => {
-      resolve({ status: 1, error });
+    const adapter = getAdapter(spec.agent, ctx);
+    if (prompt && prompt.length > 1200) promptFile = store.writeTransientPromptFile(runId, prompt);
+    const before = sessionId ? undefined : await adapter.snapshotSessionState?.().catch(() => undefined);
+    const command = adapter.buildTuiCommand({ ...spec, promptFile });
+    const exitCode = await new Promise<number>((resolve, reject) => {
+      const child = spawn(command.command, command.args, {
+        cwd,
+        stdio: "inherit",
+        shell: false,
+        env: {
+          ...process.env,
+          ...command.env,
+          AWA_RECORD_ID: recordId,
+          AWA_DATA_DIR: ctx.dataDir,
+          ...(spec.originAgent ? { AWA_ORIGIN_AGENT: spec.originAgent } : {}),
+          ...(spec.originSessionId ? { AWA_ORIGIN_SESSION_ID: spec.originSessionId } : {}),
+        },
+      });
+      child.once("error", reject);
+      child.once("close", code => resolve(code ?? 1));
+      if (child.pid) tracker.setPid(runId, child.pid, process.pid);
     });
 
-    child.on("close", (code) => {
-      resolve({ status: code });
-    });
-  });
-
-  if (spawnResult.error) {
-    console.error(
-      `[AnotherWorkAgent] Failed to launch ${tuiSpec.command}: ${spawnResult.error.message}`
+    let detected = sessionId;
+    // A second AWA launch may still be writing its session. A single visible file
+    // is insufficient evidence when two new interactive runs overlap.
+    const overlaps = !sessionId && before !== undefined && tracker.list(0, runId).some(other =>
+      other.id !== runId && other.mode === "tui" && other.agent === spec.agent &&
+      normalizePathKey(other.cwd) === normalizePathKey(cwd) &&
+      (!other.finishedAt || other.finishedAt >= run.startedAt)
     );
-    runTracker.finish(runId, {
-      status: "failed",
-      exitCode: 1,
-      outputSummary: spawnResult.error.message,
-    });
-    return 1;
-  }
-
-  let detectedSessionId = sessionId;
-  if (!detectedSessionId && adapter.detectNewSessionId) {
-    try {
-      detectedSessionId = await adapter.detectNewSessionId(beforeSnapshot, cwd);
-    } catch {
-      // non-fatal
+    if (exitCode === 0 && !sessionId && before !== undefined && !overlaps) {
+      detected = await adapter.detectNewSessionId?.(before, cwd).catch(() => undefined);
+      const record = store.get(recordId);
+      if (record && !record.sessionId && detected && !store.findBySessionId(spec.agent, detected)) {
+        store.save({ ...record, sessionId: detected });
+      } else {
+        detected = undefined;
+      }
     }
+    tracker.finish(runId, { status: exitCode === 0 ? "done" : "failed", exitCode, sessionId: detected });
+    return exitCode;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("[AnotherWorkAgent]", message);
+    tracker.finish(runId, { status: "failed", exitCode: 1, outputSummary: message });
+    return 1;
+  } finally {
+    removeTemporaryFile(promptFile);
   }
-
-  if (record && detectedSessionId && detectedSessionId !== record.sessionId) {
-    store.save({
-      ...record,
-      sessionId: detectedSessionId,
-    });
-  }
-
-  const exitCode = spawnResult.status ?? 0;
-  runTracker.finish(runId, {
-    status: exitCode === 0 ? "done" : "failed",
-    exitCode,
-    sessionId: detectedSessionId,
-  });
-
-  return exitCode;
 }

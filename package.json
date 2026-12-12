@@ -1,6 +1,6 @@
 {
   "name": "another-work-agent",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Minimal extensible multi-CLI MCP relay, thin AGY/Codex plugins, and on-demand local Web monitor for Antigravity (AGY), Codex CLI, and future CLI agents.",
   "type": "module",
   "bin": {

@@ -122,6 +122,7 @@ describe("thin plugin lifecycle (AGY & Codex)", () => {
     expect(installed.status.state).toBe("installed");
     expect(installed.status.usesStableShim).toBe(true);
 
+    const originalMcp = fs.readFileSync(path.join(targetAgyDir, "mcp_config.json"));
     // Simulate legacy mcp_config pointing directly to repo dist/cli.js -> should mark outdated
     fs.writeFileSync(
       path.join(targetAgyDir, "mcp_config.json"),
@@ -136,6 +137,7 @@ describe("thin plugin lifecycle (AGY & Codex)", () => {
     expect(outdated.state).toBe("outdated");
     expect(outdated.usesStableShim).toBe(false);
 
+    fs.writeFileSync(path.join(targetAgyDir, "mcp_config.json"), originalMcp);
     const uninstalled = uninstallPlugin("agy", { dataDir, agyPluginDir: targetAgyDir });
     expect(uninstalled.status.state).toBe("not_installed");
     // Local session data must remain intact
@@ -152,9 +154,9 @@ describe("thin plugin lifecycle (AGY & Codex)", () => {
         : path.join(dataDir, "mock-codex.sh");
 
     if (process.platform === "win32") {
-      fs.writeFileSync(mockCodex, `@echo off\r\necho %*>>"${logFile}"\r\nexit /b 0\r\n`, "utf8");
+      fs.writeFileSync(mockCodex, `@echo off\r\necho %CODEX_HOME% %*>>"${logFile}"\r\nexit /b 0\r\n`, "utf8");
     } else {
-      fs.writeFileSync(mockCodex, `#!/usr/bin/env sh\necho "$@" >> "${logFile}"\nexit 0\n`, "utf8");
+      fs.writeFileSync(mockCodex, `#!/usr/bin/env sh\necho "$CODEX_HOME" "$@" >> "${logFile}"\nexit 0\n`, "utf8");
       fs.chmodSync(mockCodex, 0o755);
     }
 
@@ -176,6 +178,7 @@ describe("thin plugin lifecycle (AGY & Codex)", () => {
       expect(fs.existsSync(path.join(codexHome, "agents", "awa.toml"))).toBe(true);
 
       const logContent = fs.readFileSync(logFile, "utf8");
+      expect(logContent).toContain(codexHome);
       expect(logContent).toContain("plugin marketplace add");
       expect(logContent).toContain("plugin add another-work-agent@another-work-agent");
 

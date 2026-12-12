@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -66,7 +67,7 @@ function shellQuotePosix(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
-export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
+export async function launchTuiWindow(options: LaunchTuiOptions): Promise<LaunchTuiResult> {
   const nodeBin = options.nodePath || process.execPath;
   const title = `AWA: ${options.target} (${options.taskId})`;
   const runnerArgs = [
@@ -103,6 +104,7 @@ export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
         stdio: "ignore",
         shell: false,
       });
+      await once(child, "spawn");
       child.unref();
       return {
         terminal: "windows-terminal",
@@ -116,7 +118,7 @@ export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
       resolveWindowsExe("pwsh.exe", [
         path.join(localAppData, "Microsoft", "WindowsApps", "pwsh.exe"),
       ]) || "powershell.exe";
-    const escapedArgs = runnerArgs.map((a) => `'${a.replace(/'/g, "''")}'`).join(", ");
+    const escapedArgs = runnerArgs.map(a => `'"${a.replace(/'/g, "''")}"'`).join(", ");
     const psCmd = `Start-Process -WindowStyle Normal -FilePath '${nodeBin.replace(/'/g, "''")}' -ArgumentList @(${escapedArgs}) -WorkingDirectory '${options.cwd.replace(/'/g, "''")}'`;
     const child = spawn(psBin, ["-NoProfile", "-Command", psCmd], {
       cwd: options.cwd,
@@ -124,6 +126,7 @@ export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
       stdio: "ignore",
       shell: false,
     });
+    await once(child, "spawn");
     child.unref();
     return {
       terminal: path.basename(psBin),
@@ -139,6 +142,7 @@ export function launchTuiWindow(options: LaunchTuiOptions): LaunchTuiResult {
       detached: true,
       stdio: "ignore",
     });
+    await once(child, "spawn");
     child.unref();
     return {
       terminal: "tmux",
@@ -158,6 +162,7 @@ end tell`;
       detached: true,
       stdio: "ignore",
     });
+    await once(child, "spawn");
     child.unref();
     return {
       terminal: "macos-terminal",
@@ -190,6 +195,7 @@ end tell`;
         detached: true,
         stdio: "ignore",
       });
+      await once(child, "spawn");
       child.unref();
       return {
         terminal: term.bin,

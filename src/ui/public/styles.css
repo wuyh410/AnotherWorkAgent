@@ -286,7 +286,7 @@ body {
 .pill-running { background: var(--green-soft); color: var(--green); }
 .pill-done { background: var(--blue-soft); color: var(--blue); }
 .pill-failed, .pill-timed_out { background: var(--red-soft); color: #fca5a5; }
-.pill-orphaned { background: var(--amber-soft); color: var(--amber); }
+.pill-starting, .pill-orphaned { background: var(--amber-soft); color: var(--amber); }
 .pill-mode {
   background: rgba(148, 163, 184, 0.12);
   color: var(--muted);

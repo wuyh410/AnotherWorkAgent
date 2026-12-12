@@ -1,100 +1,45 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const repoRoot = path.resolve(__dirname, "..");
+const root = fileURLToPath(new URL("../", import.meta.url));
+const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const idx = process.argv.indexOf("--out");
+if (idx !== -1 && !process.argv[idx + 1]) throw new Error("Missing --out directory");
+const out = idx < 0 ? path.join(root, "release", "v" + version) : path.resolve(process.argv[idx + 1]);
+const portable = path.join(out, "portable");
+const bundle = path.join(root, "dist", "awa.mjs");
 
-function copyDir(src, dst) {
-  fs.mkdirSync(dst, { recursive: true });
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const srcPath = path.join(src, entry.name);
-    const dstPath = path.join(dst, entry.name);
-    if (entry.isDirectory()) {
-      copyDir(srcPath, dstPath);
-    } else if (entry.isFile()) {
-      fs.copyFileSync(srcPath, dstPath);
-    }
+if (!fs.existsSync(bundle)) throw new Error("Run npm run build first.");
+fs.mkdirSync(out, { recursive: true });
+// Build from a clean staging area. Never clear --out or include old local files in an archive.
+const staging = fs.mkdtempSync(path.join(out, ".awa-build-"));
+try {
+  const dir = path.join(staging, "portable");
+  fs.mkdirSync(dir);
+  fs.copyFileSync(bundle, path.join(dir, "awa.mjs"));
+  fs.cpSync(path.join(root, "plugins"), path.join(dir, "plugins"), { recursive: true });
+  for (const script of ["install.ps1", "install.sh"]) {
+    const body = fs.readFileSync(path.join(root, "installers", script), "utf8");
+    fs.writeFileSync(path.join(dir, script), body.replaceAll("\r\n", "\n"), { mode: 0o755 });
   }
-}
-
-function parseOutDir(argv) {
-  const idx = argv.indexOf("--out");
-  if (idx >= 0 && idx + 1 < argv.length) {
-    return path.resolve(argv[idx + 1]);
+  fs.copyFileSync(path.join(root, "README.md"), path.join(dir, "README.md"));
+  const base = "another-work-agent-v" + version + "-portable";
+  const zip = base + ".zip";
+  const tgz = base + ".tar.gz";
+  const options = { cwd: staging, stdio: "inherit" };
+  if (process.platform === "win32") {
+    execFileSync("tar.exe", ["-a", "-cf", zip, "portable"], options);
+  } else {
+    execFileSync("zip", ["-qr", zip, "portable"], options);
   }
-  return path.join(repoRoot, "release");
+  execFileSync("tar", ["-czf", tgz, "portable"], options);
+  for (const archive of [zip, tgz]) {
+    fs.copyFileSync(path.join(staging, archive), path.join(out, archive));
+  }
+  fs.cpSync(dir, portable, { recursive: true });
+  console.log("[pack:release] " + portable + "\n" + zip + "\n" + tgz);
+} finally {
+  fs.rmSync(staging, { recursive: true, force: true });
 }
-
-const bundleFile = path.join(repoRoot, "dist", "awa.mjs");
-if (!fs.existsSync(bundleFile)) {
-  console.error('[pack:release] Missing dist/awa.mjs. Run "npm run build" first.');
-  process.exit(1);
-}
-
-const outRoot = parseOutDir(process.argv.slice(2));
-const portableDir = path.join(outRoot, "portable");
-const agyStandaloneDir = path.join(outRoot, "plugins", "agy-plugin");
-const codexStandaloneDir = path.join(outRoot, "plugins", "codex-plugin");
-
-if (fs.existsSync(outRoot)) {
-  fs.rmSync(outRoot, { recursive: true, force: true });
-}
-
-// 1. Portable zero-npm release bundle (awa.mjs + plugins + zero-npm installers)
-fs.mkdirSync(portableDir, { recursive: true });
-fs.copyFileSync(bundleFile, path.join(portableDir, "awa.mjs"));
-copyDir(path.join(repoRoot, "plugins"), path.join(portableDir, "plugins"));
-copyDir(path.join(repoRoot, "installers"), path.join(portableDir, "installers"));
-fs.copyFileSync(path.join(repoRoot, "README.md"), path.join(portableDir, "README.md"));
-
-// 2. Standalone self-contained AGY plugin pack (embeds runtime/awa.mjs + runtime/plugins + zero-npm installers)
-copyDir(path.join(repoRoot, "plugins", "agy"), agyStandaloneDir);
-fs.mkdirSync(path.join(agyStandaloneDir, "runtime"), { recursive: true });
-fs.copyFileSync(bundleFile, path.join(agyStandaloneDir, "runtime", "awa.mjs"));
-copyDir(path.join(repoRoot, "plugins"), path.join(agyStandaloneDir, "runtime", "plugins"));
-copyDir(path.join(repoRoot, "installers"), path.join(agyStandaloneDir, "runtime", "installers"));
-fs.writeFileSync(
-  path.join(agyStandaloneDir, "mcp_config.json"),
-  JSON.stringify(
-    {
-      mcpServers: {
-        "another-work-agent-bridge": {
-          command: "node",
-          args: ["${CLAUDE_PLUGIN_ROOT}/runtime/awa.mjs", "mcp"],
-        },
-      },
-    },
-    null,
-    2
-  ) + "\n",
-  "utf8"
-);
-
-// 3. Standalone self-contained Codex plugin pack
-copyDir(path.join(repoRoot, "plugins", "codex"), codexStandaloneDir);
-fs.mkdirSync(path.join(codexStandaloneDir, "runtime"), { recursive: true });
-fs.copyFileSync(bundleFile, path.join(codexStandaloneDir, "runtime", "awa.mjs"));
-copyDir(path.join(repoRoot, "plugins"), path.join(codexStandaloneDir, "runtime", "plugins"));
-copyDir(path.join(repoRoot, "installers"), path.join(codexStandaloneDir, "runtime", "installers"));
-fs.writeFileSync(
-  path.join(codexStandaloneDir, ".mcp.json"),
-  JSON.stringify(
-    {
-      mcpServers: {
-        "another-work-agent-bridge": {
-          command: "node",
-          args: ["./runtime/awa.mjs", "mcp"],
-        },
-      },
-    },
-    null,
-    2
-  ) + "\n",
-  "utf8"
-);
-
-console.log(`[pack:release] Portable zero-npm bundle   : ${portableDir}`);
-console.log(`[pack:release] Standalone AGY plugin pack : ${agyStandaloneDir}`);
-console.log(`[pack:release] Standalone Codex pack      : ${codexStandaloneDir}`);
