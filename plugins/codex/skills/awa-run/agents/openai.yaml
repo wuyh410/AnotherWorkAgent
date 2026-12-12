@@ -3,7 +3,7 @@ interface:
   short_description: "Manually dispatch tasks to any registered external CLI via awa subagent"
   icon_small: "./assets/awa-run.svg"
   icon_large: "./assets/awa-run.svg"
-  brand_color: "#4F46E5"
+  brand_color: "#008B91"
   default_prompt: "Use $awa-run to invoke an external CLI agent (e.g. agy) via the awa subagent."
 policy:
   allow_implicit_invocation: false

@@ -1,7 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect x="12" y="12" width="104" height="104" rx="22" fill="#18181B" stroke="#38BDF8" stroke-width="5"/>
-  <path d="M36 46 L54 64 L36 82" fill="none" stroke="#38BDF8" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M92 46 L74 64 L92 82" fill="none" stroke="#A78BFA" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="56" y1="90" x2="72" y2="90" stroke="#34D399" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="64" cy="36" r="5" fill="#34D399"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128">
+  <defs>
+    <linearGradient id="awaBase" x1="0" y1="0" x2="0.75" y2="1">
+      <stop stop-color="#837AFF"/>
+      <stop offset=".55" stop-color="#5447EB"/>
+      <stop offset="1" stop-color="#3624BC"/>
+    </linearGradient>
+    <linearGradient id="awaFold" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#7886FF"/>
+      <stop offset="1" stop-color="#C6CBFF"/>
+    </linearGradient>
+    <linearGradient id="awaRibbon" x1="0" y1="1" x2=".7" y2="0">
+      <stop stop-color="#40CAFF"/>
+      <stop offset="1" stop-color="#94FFF1"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#awaBase)"/>
+  <path fill="url(#awaFold)" d="M26 17Q32 10 38 17L54 47Q55.6 50 52 50H41.73L25 19Z"/>
+  <path fill="#FFF" d="M10 47 26 17a6.8 6.8 0 0 1 12 0l.6 1.125L21.6 50H12Q8.4 50 10 47Z"/>
+  <path fill="url(#awaRibbon)" d="M27.5 47 32 38.56A3 3 0 0 1 34.65 37H48.67L41.73 50H29.5Q25.9 50 27.5 47Z"/>
 </svg>

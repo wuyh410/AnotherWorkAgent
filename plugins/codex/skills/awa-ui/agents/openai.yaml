@@ -3,7 +3,7 @@ interface:
   short_description: "Manually open or stop the local AnotherWorkAgent Web monitor & management console"
   icon_small: "./assets/awa-ui.svg"
   icon_large: "./assets/awa-ui.svg"
-  brand_color: "#4F46E5"
+  brand_color: "#2170E7"
   default_prompt: "Use $awa-ui to open the local AnotherWorkAgent Web console."
 policy:
   allow_implicit_invocation: false
