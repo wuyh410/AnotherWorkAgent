@@ -12,13 +12,8 @@ import { RunTracker } from "./runs.js";
 import { runSetupWizard } from "./setup-tui.js";
 import { SessionStore } from "./store.js";
 import { runTuiTaskWrapper } from "./tui/runner.js";
-import {
-  ensureUiDaemon,
-  getUiDaemonStatePath,
-  getUiDaemonStatus,
-  stopUiDaemon,
-} from "./ui/daemon.js";
-import { startUiServer } from "./ui/server.js";
+import { clean, formatSnapshot, snapshot } from "./status.js";
+import { watch } from "./tui/watch.js";
 
 function parseFlag(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -30,17 +25,6 @@ function parseFlag(args: string[], flag: string): string | undefined {
 
 function hasFlag(args: string[], flag: string): boolean {
   return args.includes(flag);
-}
-
-function parsePort(args: string[]): number {
-  const portRaw = parseFlag(args, "--port");
-  if (!portRaw) return 0;
-  const port = Number.parseInt(portRaw, 10);
-  if (Number.isNaN(port) || port < 0 || port > 65535) {
-    console.error(`Invalid --port value: ${portRaw}`);
-    process.exit(1);
-  }
-  return port;
 }
 
 function parseHosts(target: string | undefined): PluginHostId[] {
@@ -60,11 +44,9 @@ function printHelp(): void {
       `AnotherWorkAgent CLI (awa v${pkg.version})`,
       "",
       "Commands:",
-      "  awa setup [--yes] [--data-dir <dir>]                Interactive TUI wizard to install plugins & launch console",
-      "  awa open [--port <n>] [--no-open] [--data-dir <d>]  Start/reuse background Web console & open browser",
-      "  awa ui [--port <n>] [--no-open] [--foreground]      Alias of 'awa open' (pass --foreground to run in terminal)",
-      "  awa stop [--data-dir <dir>]                         Stop the background Web console daemon",
-      "  awa status [--json] [--data-dir <dir>]              Show plugin, bridge shim, Web daemon, and active run status",
+      "  awa setup [--yes] [--data-dir <dir>]                Manage plugins, shortcuts and paths",
+      "  awa watch [--data-dir <dir>]                        Monitor tasks in this terminal",
+      "  awa status [--recent] [--json] [--data-dir <dir>]   Show tasks and plugin status",
       "  awa install [agy|codex|all] [--data-dir <dir>]      Install or update thin host plugin(s)",
       "  awa uninstall [agy|codex|all] [--data-dir <dir>]    Uninstall thin host plugin(s) (keeps local data)",
       "  awa runs [--clear] [--json] [--data-dir <dir>]      List background & recent Agent runs",
@@ -85,12 +67,7 @@ async function main(): Promise<void> {
   switch (subcommand) {
     case "setup": {
       const yes = hasFlag(argv, "--yes") || hasFlag(argv, "-y");
-      const noOpen = hasFlag(argv, "--no-open");
-      const result = await runSetupWizard({
-        dataDir,
-        yes,
-        ...(noOpen ? { openBrowser: false } : {}),
-      });
+      const result = await runSetupWizard({ dataDir, yes });
       if (!result.cancelled && result.outcomes.some((o) => !o.ok)) {
         process.exit(1);
       }
@@ -98,89 +75,16 @@ async function main(): Promise<void> {
     }
 
     case "open":
-    case "ui": {
-      const port = parsePort(argv);
-      const noOpen = hasFlag(argv, "--no-open");
-      const foreground = hasFlag(argv, "--foreground");
-
-      if (foreground) {
-        const ui = await startUiServer({
-          port,
-          dataDir,
-          openBrowser: !noOpen,
-          daemonStateFile: getUiDaemonStatePath(dataDir),
-          onShutdown: () => {
-            console.log("[AnotherWorkAgent] Web console stopped.");
-            process.exit(0);
-          },
-        });
-        console.log(`[AnotherWorkAgent] Web console running in foreground at: ${ui.url}`);
-        console.log("[AnotherWorkAgent] Press Ctrl+C or click '停止服务' in the UI to exit.");
-        const handleSig = () => {
-          ui.close().finally(() => process.exit(0));
-        };
-        process.on("SIGINT", handleSig);
-        process.on("SIGTERM", handleSig);
-        return;
-      }
-
-      const daemon = await ensureUiDaemon({
-        port: port || undefined,
-        dataDir,
-        openBrowser: !noOpen,
-      });
-      if (jsonOutput) {
-        console.log(JSON.stringify(daemon, null, 2));
-        return;
-      }
-      const modeText = daemon.alreadyRunning ? "Reusing background console" : "Started background console";
-      console.log(`[AnotherWorkAgent] ${modeText} (PID ${daemon.pid}):`);
-      console.log(`  ${daemon.url}`);
-      if (noOpen) {
-        console.log(`[AnotherWorkAgent] (--no-open) Forward port ${daemon.port} over SSH or open the URL above.`);
-      }
-      console.log(`[AnotherWorkAgent] Stop anytime with: awa stop`);
+    case "ui":
+    case "ui-daemon":
+    case "stop":
+      console.error("Web 控制台已移除。请用 awa status 查询、awa watch 监控、awa setup 管理插件。");
+      process.exitCode = 1;
       return;
-    }
 
-    case "ui-daemon": {
-      const port = parsePort(argv);
-      const ui = await startUiServer({
-        port,
-        dataDir,
-        openBrowser: false,
-        daemonStateFile: getUiDaemonStatePath(dataDir),
-        onShutdown: () => {
-          process.exit(0);
-        },
-      });
-      const handleSig = () => {
-        ui.close().finally(() => process.exit(0));
-      };
-      process.on("SIGINT", handleSig);
-      process.on("SIGTERM", handleSig);
+    case "watch":
+      await watch(dataDir);
       return;
-    }
-
-    case "stop": {
-      const res = await stopUiDaemon(dataDir);
-      if (!res.stopped && res.reason !== "not_running" && res.reason !== "already_exited") {
-        process.exitCode = 1;
-        if (jsonOutput) console.log(JSON.stringify(res));
-        else console.error("Could not stop Web console:", res.reason);
-        return;
-      }
-      if (jsonOutput) {
-        console.log(JSON.stringify(res, null, 2));
-        return;
-      }
-      if (res.stopped) {
-        console.log(`[AnotherWorkAgent] Stopped background Web console (PID ${res.pid}).`);
-      } else {
-        console.log("[AnotherWorkAgent] Background Web console is not running.");
-      }
-      return;
-    }
 
     case "install": {
       const target = argv[1] && !argv[1].startsWith("--") ? argv[1] : "all";
@@ -233,38 +137,16 @@ async function main(): Promise<void> {
       const root = resolveDataDir(dataDir);
       const bridge = getMcpBridgeSpec(root);
       const plugins = getAllPluginStatuses({ dataDir: root });
-      const runs = new RunTracker(root).list(30);
-      const activeRuns = runs.filter((r) => r.status === "running");
-      const daemon = await getUiDaemonStatus(root);
-
+      const view = snapshot(new RunTracker(root), hasFlag(argv, "--recent"));
       if (jsonOutput) {
-        console.log(
-          JSON.stringify(
-            {
-              version: pkg.version,
-              dataDir: root,
-              shimPath: bridge.shimPath,
-              webConsole: daemon
-                ? { running: true, pid: daemon.pid, port: daemon.port, url: daemon.url }
-                : { running: false },
-              plugins,
-              activeRunsCount: activeRuns.length,
-            },
-            null,
-            2
-          )
-        );
+        console.log(JSON.stringify({
+          version: pkg.version, dataDir: root, shimPath: bridge.shimPath, plugins, ...view,
+        }, null, 2));
         return;
       }
-
-      console.log(`AnotherWorkAgent v${pkg.version}`);
-      console.log(`Data dir    : ${root}`);
-      console.log(`Bridge shim : ${bridge.shimPath}`);
-      console.log(
-        `Web console : ${daemon ? `running (PID ${daemon.pid}) ${daemon.url}` : "stopped (run 'awa open' or '/awa-ui')"}`
-      );
-      console.log(`Active runs : ${activeRuns.length}`);
-      console.log("");
+      console.log(formatSnapshot(view));
+      console.log("\nAnotherWorkAgent v" + pkg.version + "  ·  " + root);
+      console.log("Bridge shim : " + bridge.shimPath);
       for (const p of plugins) {
         const cliBadge = p.cliAvailable ? `ok (${p.cliBinary})` : `missing (${p.cliBinary})`;
         console.log(
@@ -293,7 +175,7 @@ async function main(): Promise<void> {
       for (const r of runs) {
         const route = r.originAgent ? `${r.originAgent}->${r.agent}` : r.agent;
         console.log(
-          `${r.status.padEnd(9)} | ${r.mode.padEnd(3)} | ${route} | pid=${r.pid ?? "-"} | ${r.cwd} | ${r.summary}`
+          clean(`${r.status.padEnd(9)} | ${r.mode.padEnd(3)} | ${route} | pid=${r.pid ?? "-"} | ${r.cwd} | ${r.summary}`)
         );
       }
       return;

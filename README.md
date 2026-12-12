@@ -1,61 +1,27 @@
 # AnotherWorkAgent (`awa`)
 
-[![Version](https://img.shields.io/badge/version-0.6.0-6366f1.svg)](#)
+[![Version](https://img.shields.io/badge/version-0.7.0-6366f1.svg)](#)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-22c55e.svg)](#环境要求)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-38bdf8.svg)](#快速开始)
-[![Protocol](https://img.shields.io/badge/MCP-4%20Tools-0ea5e9.svg)](#mcp-原子工具)
+[![Protocol](https://img.shields.io/badge/MCP-5%20Tools-0ea5e9.svg)](#mcp-原子工具)
 
-> **让 Antigravity (AGY)、Codex CLI 等多个本地 AI 编程 Agent 互相调用、交接与协作的极简中继和本地控制台。**
+**Another Work Agent** 让 Antigravity（AGY）和 Codex 互相分派任务、续跑会话，并在原生终端接管交互。两端共用名称、图标、简介和本地运行记录。技能只在明确调用时使用，失败后由用户决定是否重试。
 
-在日常开发中，你可能习惯用 **AGY** 做整体规划与验收，同时把大块编码或重构任务交给 **Codex CLI** 执行；或者在 Codex 里写完代码后，直接发回原来的 AGY 会话做审查。`AnotherWorkAgent` 通过一层极薄的共享 MCP 中继、两端原生薄封装插件和按需启动的本地 Web 看板，把不同 CLI Agent 无缝串在一起。
+## 在对话中查看任务
 
----
+| 目的 | AGY | Codex |
+|---|---|---|
+| 查看所有项目中正在启动或运行的任务 | `/awa-status` | `$awa-status` |
+| 同时查看最近五条结束记录 | `/awa-status recent` | `$awa-status recent` |
+| 在独立终端实时查看 | `/awa-watch` | `$awa-watch` |
+| 分派任务给另一个助手 | `/awa-run codex 检查这次改动` | `$awa-run agy 检查这次改动` |
+| 接管交互式会话 | `/awa-tui codex` | `$awa-tui agy` |
 
-## 核心特性
+**只统计经 AWA 启动、共享同一数据目录的任务。** 状态查询直接在对话中返回来源、目标、项目、模式、任务摘要和耗时。摘要可能含有提示词片段，使用时请留意敏感信息。仅在本机详情中查看完整工作目录、PID、会话 ID、开始时间和输出摘要。
 
-- **双向原生 Subagent 协作**：在 AGY 中通过 `/awa-run` 调用 Codex（支持串行续跑同一会话与并行多开多个子代理），也可以在 Codex 中通过 `$awa-run` 反向调用 AGY。
-- **一键 TUI 交互接管**：通过 `/awa-tui` 或 `$awa-tui` 随时唤起目标 CLI 的原生交互终端（自动支持 Windows Terminal / PowerShell / tmux / macOS Terminal / Linux 常见终端），已有会话沿用原 ID。新会话在正常退出且能唯一识别时回填 ID。
-- **按需后台运行看板（`/awa-ui` / `$awa-ui`）**：在任意宿主对话中直接输入命令，即可在后台静默拉起单实例本地 Web 控制台，实时查看正在后台运行的 Agent、最近调用记录、一键安装/更新/卸载插件以及管理本地路径配置。
-- **交互式安装向导**：内置原生键盘勾选 TUI（方向键 + 空格勾选 + 回车一键完成），自动探测本机 AGY 与 Codex 环境，无需记忆繁琐参数。
-- **手动调用**：插件技能关闭隐式触发，默认由用户明确指定目标和任务。MCP 工具的调用权限仍由宿主管理。失败后交给用户决定是否重试。
-- **稳定垫片 + 极易扩展**：薄插件固定绑定本地稳定桥接入口，升级主程序无需重装插件；接入任何新的 CLI Agent 只需新增一个 Adapter 文件并注册一行，两端插件零改动。
+实时看板每秒刷新，列出全部活跃任务和最近五条结束记录。用 ↑↓ 选择或滚动，Enter 展开详情，Esc 返回，R 刷新，Q 或 Ctrl+C 退出。关闭看板不影响已派发任务。无需浏览器，也没有常驻监控进程或监听端口。
 
----
-
-## 架构概览
-
-```mermaid
-flowchart LR
-    subgraph Hosts["宿主 Agent（薄封装插件）"]
-        AGY["Antigravity (AGY)<br/>/awa-run · /awa-tui · /awa-ui<br/>通用 awa Subagent"]
-        CDX["OpenAI Codex CLI<br/>$awa-run · $awa-tui · $awa-ui<br/>通用 awa Subagent"]
-    end
-
-    subgraph Core["主程序 (~/.another-work-agent/app/awa.mjs)"]
-        SHIM["稳定桥接垫片<br/>~/.another-work-agent/bin/"]
-        MCP["MCP 中继服务<br/>awa_run · awa_tui · awa_sessions · awa_ui"]
-        REG["Adapter Registry<br/>codex · agy · 未来扩展 CLI"]
-        WEB["按需单实例 Web 控制台<br/>后台运行状态 · 插件管理 · 路径配置"]
-    end
-
-    subgraph Data["共享本地状态 (~/.another-work-agent)"]
-        RUNS["runs/*.json（运行状态与 PID）"]
-        SESS["sessions/*.json（跨端会话索引）"]
-        CFG["config.json（路径覆盖配置）"]
-    end
-
-    AGY -->|"stdio MCP"| SHIM
-    CDX -->|"stdio MCP"| SHIM
-    SHIM --> MCP
-    MCP --> REG
-    MCP --> RUNS
-    MCP --> SESS
-    MCP -.->|"按需唤出"| WEB
-    WEB --> RUNS
-    WEB --> CFG
-```
-
----
+独立终端支持 Windows Terminal、PowerShell、tmux、macOS Terminal 及常见 Linux 图形终端。如果在 SSH 或无图形环境中无法打开新窗口，请直接在当前终端运行 `awa watch`。输入或输出重定向时仅打印一次快照。
 
 ## 快速开始
 
@@ -80,99 +46,54 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 sh ./install.sh
 ```
 
-用方向键选择项目，空格勾选，回车安装。重启对应宿主后，在 AGY 中输入 `/awa-ui` 或在 Codex 中输入 `$awa-ui` 打开看板。安装过程不修改 PATH。
+首次进入向导时用 ↑↓ 选择、空格勾选、Enter 安装。默认根据已检测的 CLI 和插件选择安装项。快捷入口默认关闭。安装后重启相应宿主，让它加载新技能和 MCP 工具。
 
 | 选项 | Windows | Linux / macOS |
 |---|---|---|
 | 指定数据目录 | `-DataDir <目录>` | `--data-dir <目录>` |
 | 仅部署主程序 | `-NoSetup` | `--no-setup` |
-| 自动使用默认选项 | `-Yes` | `--yes` |
+| 自动安装或更新默认插件，跳过快捷入口 | `-Yes` | `--yes` |
 
-再次配置时，Windows 运行 `& "$HOME\.another-work-agent\bin\awa.cmd" setup`，Linux / macOS 运行 `~/.another-work-agent/bin/awa setup`。如果安装时指定了目录，请使用该目录下的入口。
+### 再次配置
 
-### 从 v0.5.0 升级
+使用 `awa setup` 管理插件、编辑或重置路径、打开看板和撤销快捷入口。卸载插件需要在菜单中确认，会话、配置和运行记录保留。未启用终端命令时可使用完整路径，指定过数据目录时替换下方默认目录。
 
-先在旧控制台点击“停止服务”，然后将新版本安装到同一数据目录，勾选已安装的插件进行更新。会话索引和配置会保留。升级前如曾手动修改插件模板，请先备份。旧版 AGY 插件需要更新一次才能生成卸载清单。
+- Windows PowerShell 运行 `& "$HOME\.another-work-agent\bin\awa.cmd" setup`。
+- Linux / macOS 运行 `~/.another-work-agent/bin/awa setup`。
 
-## 使用指南
+Windows 可选开始菜单 **AWA Monitor** 和用户 PATH。修改用户 PATH 后重新登录生效。Linux 图形桌面可添加 **AWA Monitor** 应用菜单项。Linux / macOS 可在 `~/.local/bin` 创建 `awa` 符号链接，需确保该目录在 PATH 中。遇到已有同名入口时会提示冲突。撤销只处理由当前安装创建且仍匹配的入口，不修改系统 PATH。
 
-安装完成后，日常协作与监控全部可以直接在 **AGY** 或 **Codex** 对话内完成：
+### 从旧版本升级
 
-### 命令速查
+将新包安装到原数据目录，并更新使用中的两端插件。检测到 v0.6.0 看板状态文件时，安装脚本在覆盖程序前调用旧版的认证停止流程。验证或停止失败会中止升级，请先在旧版检查服务。v0.5.0 用户请先在旧控制台关闭服务。避免直接覆盖正在使用的程序文件。
 
-| 场景 | AGY 命令 | Codex 命令 | 说明 |
-| :--- | :--- | :--- | :--- |
-| 派发子代理任务 | `... /awa-run` | `$awa-run agy ...` | 通过通用 `awa` Subagent 执行外部 CLI（支持串行续跑与并行多开） |
-| 唤起交互式终端交接 | `/awa-tui ...` | `$awa-tui agy ...` | 弹出原生终端接管任务，仅在唯一匹配时记录新会话 ID |
-| 打开后台监控 Web 看板 | `/awa-ui` | `$awa-ui` | 按需后台启动/复用单实例本地 Web 控制台并打开浏览器 |
-| 查看或关闭 Web 控制台 | `/awa-ui status` / `/awa-ui stop` | `$awa-ui status` / `$awa-ui stop` | 查询后台服务状态或优雅停止服务（也可在网页右上角直接停止） |
+v0.7.0 移除了 Web 控制台和 `awa-ui` 技能。旧的 `awa open`、`awa ui`、`awa ui-daemon`、`awa stop` 会给出迁移提示。更新 AGY 时只自动移除与安装清单哈希相符的旧技能。若曾编辑它或缺少清单，请自行检查保留的文件。
 
-### 实战示例
+## 终端命令
 
-- **在 AGY 中将编码任务交给 Codex**：
-  ```text
-  开始执行重构计划，核心代码改动交由 codex 处理 /awa-run
-  ```
-- **在 AGY 中并行启动多个 Codex Subagent**：
-  ```text
-  并行分发多个 codex subagent 分别重构 auth、billing 和 tests 模块 /awa-run
-  ```
-- **在 AGY 中切到 Codex 原生 TUI 亲自交互**：
-  ```text
-  /awa-tui 用 codex 接管当前排查，继续修复剩余测试
-  ```
-- **在 Codex 中反向调用 AGY 验收改动**：
-  ```text
-  $awa-run agy 验收我刚完成的改动并检查边界条件
-  ```
-- **随时查看有哪些 Agent 正在后台运行**：
-  ```text
-  /awa-ui
-  ```
-
----
-
-### 会话识别的边界
-
-优先传入目标 CLI 给出的 `sessionId`。Codex 新建 TUI 依赖本地 JSONL 的会话元数据，AGY 依赖新增的 CLI 历史和会话文件。缺少记录、目录不匹配、同目录并发或有多个候选时，ID 可能留空。此时请从宿主获取 ID 后显式续跑。
-
-## 本地 Web 控制台
-
-输入 `/awa-ui` 或 `$awa-ui` 后，会在 `127.0.0.1` 的随机空闲端口启动带随机会话 Token 校验的单实例本地控制台（仅限本机访问）：
-
-1. **后台 Agent 运行状态**：每 2 秒自动刷新，展示当前正在后台运行的 Agent 及最近 30 条已结束记录（来源 → 目标、模式 `run/tui`、工作目录、任务摘要、实时耗时、PID 存活检测），点击任意条目可展开查看 PID、Session ID 与输出摘要。
-2. **薄封装插件管理**：实时显示 AGY 与 Codex 的 CLI 探测状态与已装插件版本，支持一键安装、更新或卸载（卸载默认保留历史会话与配置）。
-3. **基础路径配置**：可视化覆盖 `agy` / `codex` 可执行文件路径、AGY 插件目录与 `CODEX_HOME`，保存至 `~/.another-work-agent/config.json`。
-
----
+| 命令 | 用途 |
+|---|---|
+| `awa status [--recent] [--json]` | 显示当前任务、版本、插件和桥接路径，可选最近五条结果 |
+| `awa watch` | 在当前终端打开实时看板 |
+| `awa setup [--yes]` | 交互管理，或按默认选择安装插件 |
+| `awa install agy\|codex\|all` | 安装或更新指定插件 |
+| `awa uninstall agy\|codex\|all` | 卸载指定插件，保留本地数据 |
+| `awa runs [--json]` | 所有活跃任务和最近 30 条结束记录 |
+| `awa runs --clear` | 仅清除已结束任务的记录 |
+| `awa sessions` | 列出已注册助手和最近会话 |
+| `awa sync` | 更新本地桥接入口 |
 
 ## MCP 原子工具
 
-所有宿主插件共享同一个本地 MCP 服务 `another-work-agent-bridge`，共提供 4 个极简工具：
+两端通过 `another-work-agent-bridge` 使用五个 stdio 工具。`awa_run` 执行或续跑无头任务，`awa_tui` 启动目标助手的交互会话，`awa_sessions` 查询助手与会话。`awa_status` 返回一次快照，`awa_watch` 请求打开单独的终端后立即返回。MCP 权限由宿主管理。
 
-| 工具名 | 作用 |
-| :--- | :--- |
-| `awa_run` | 以 headless 模式调用或续跑指定 CLI Agent，返回 `recordId`、`sessionId`、`exitCode` 与最终输出 |
-| `awa_tui` | 立即打开指定 CLI Agent 的交互式 TUI 终端窗口，在退出时尝试识别新会话 ID |
-| `awa_sessions` | 查询当前已注册的全部可用 Agent 列表以及跨端会话映射记录 |
-| `awa_ui` | 打开（`open`）、查询（`status`）或停止（`stop`）本地单实例 Web 控制台，并返回当前活跃任务数 |
+### 会话识别的边界
 
----
+优先传入目标 CLI 给出的 `sessionId`。Codex 新建交互会话依赖本地 JSONL 元数据，AGY 依赖新增的 CLI 历史和会话文件。缺少记录、目录不匹配、同目录并发或有多个候选时，ID 可能留空。此时请从宿主获取 ID 后显式续跑。
 
 ## 配置与数据目录
 
-所有宿主共用同一份本地数据目录 `~/.another-work-agent`（可通过环境变量 `AWA_DATA_DIR` 覆盖）：
-
-```text
-~/.another-work-agent/
-├── app/                 # 单文件主程序 awa.mjs 与内置插件模板
-├── bin/                 # 稳定桥接垫片（awa-bridge / awa-bridge.mjs / awa.cmd）
-├── config.json          # 可选路径配置（优先级：环境变量 > config.json > 自动探测）
-├── runtime.json         # 当前主程序与 Node 路径指针
-├── ui-daemon.json       # 单实例后台 Web 服务运行状态
-├── runs/                # 轻量后台运行记录（全部未结束任务及最近 30 条已结束任务）
-└── sessions/            # 跨端会话映射索引
-```
+默认目录 `~/.another-work-agent` 下，`app/` 保存主程序和插件模板，`bin/` 通过 `runtime.json` 定位主程序。运行记录在 `runs/`，会话索引在 `sessions/`。路径配置保存在 `config.json`，可在设置中编辑 `agyBin`、`codexBin`、`agyPluginDir`、`codexHome`，留空恢复默认值。
 
 常用环境变量（优先级高于 `config.json`）：
 
@@ -208,9 +129,9 @@ Windows 构建需要系统 tar.exe，Linux / macOS 构建与测试需要 tar、z
 npm ci                  # 安装开发与构建依赖
 npm run build           # 编译 TypeScript 并打包单文件 dist/awa.mjs
 npm test                # 运行全部单元测试与独立打包集成测试
-npm run pack:release    # 导出 release/v0.6.0/portable/ 和 ZIP、tar.gz 压缩包
+npm run pack:release    # 导出 release/v0.7.0/portable/ 和 ZIP、tar.gz 压缩包
 npm run setup           # 本地运行交互式安装向导 TUI
-npm run ui              # 本地启动/唤出后台单实例 Web 控制台
+npm run watch           # 在当前终端查看任务
 ```
 
 更多架构与协议细节请参阅 [docs/SPEC.md](docs/SPEC.md)。

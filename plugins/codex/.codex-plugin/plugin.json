@@ -1,7 +1,7 @@
 {
   "name": "another-work-agent",
-  "version": "0.6.0",
-  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and manual-only skills ($awa-run, $awa-tui, $awa-ui) to invoke external CLI agents and monitor background runs.",
+  "version": "0.7.0",
+  "description": "在不同 AI 编程助手之间分派任务、交接会话和监控运行状态。",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "keywords": [
@@ -13,8 +13,8 @@
   ],
   "interface": {
     "displayName": "Another Work Agent",
-    "shortDescription": "Minimal extensible multi-CLI subagent & TUI relay",
-    "longDescription": "Invoke any registered external CLI coding agent (such as Antigravity AGY CLI) as a native subagent (serial or parallel) or launch its interactive TUI window on demand.",
+    "shortDescription": "在不同 AI 编程助手之间分派任务、交接会话和监控运行状态。",
+    "longDescription": "从当前对话向 AGY、Codex 等编程助手分派任务，继续已有会话，或打开交互终端接管任务。可直接在对话中查看后台运行状态。",
     "developerName": "AnotherWorkAgent",
     "category": "Developer Tools",
     "capabilities": [
@@ -23,7 +23,9 @@
       "Write"
     ],
     "defaultPrompt": [
-      "$awa-run agy 验收我刚做的改动"
+      "$awa-run agy 验收我刚做的改动",
+      "$awa-status",
+      "$awa-watch"
     ],
     "brandColor": "#4F46E5",
     "logo": "./assets/awa-logo.svg",

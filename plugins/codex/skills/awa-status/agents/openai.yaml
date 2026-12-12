@@ -1,0 +1,8 @@
+interface:
+  display_name: "AWA Status"
+  short_description: "查看所有项目中经 AWA 启动的任务，可附带最近五条结果。"
+  icon_small: "./assets/awa-status.svg"
+  icon_large: "./assets/awa-status.svg"
+  default_prompt: "Use $awa-status to list active AWA tasks."
+policy:
+  allow_implicit_invocation: false

@@ -11,7 +11,7 @@ import { installPlugin, uninstallPlugin } from "../src/plugins.js";
 import { RunTracker, STARTUP_TIMEOUT_MS } from "../src/runs.js";
 import { SessionStore } from "../src/store.js";
 import { runTuiTaskWrapper } from "../src/tui/runner.js";
-import { getUiDaemonStatePath, stopUiDaemon } from "../src/ui/daemon.js";
+import { createHash } from "node:crypto";
 
 let root: string;
 const a = "11111111-1111-4111-8111-111111111111";
@@ -67,20 +67,23 @@ it("migrates a previously installed AWA plugin before allowing removal", () => {
   expect(fs.existsSync(dir)).toBe(false);
 });
 
-it.each(["unauthorized", "wrong pid", "shutdown denied"])("rejects daemon stop on %s and never signals the PID", async reason => {
-  const statePath = getUiDaemonStatePath(root);
-  const state = { pid: 4321, port: 9876, token: "test", url: "http://127.0.0.1:9876" };
-  fs.writeFileSync(statePath, JSON.stringify(state));
-  const kill = vi.spyOn(process, "kill").mockReturnValue(true);
-  const fetch = vi.fn(async (url: string) => {
-    if (reason === "unauthorized" || url.endsWith("shutdown")) return new Response(null, { status: 401 });
-    return Response.json({ ok: true, port: state.port, pid: reason === "wrong pid" ? 123 : state.pid });
-  });
-  vi.stubGlobal("fetch", fetch);
-  expect((await stopUiDaemon(root)).stopped).toBe(false);
-  expect(fetch).toHaveBeenCalledTimes(reason === "shutdown denied" ? 2 : 1);
-  expect(kill.mock.calls.every(([, signal]) => signal === 0)).toBe(true);
-  expect(fs.existsSync(statePath)).toBe(true);
+it.each([true, false])("retires only receipt-matched legacy skills (edited=%s)", edited => {
+  const dir = path.join(root, "legacy");
+  const opts = { dataDir: root, agyPluginDir: dir };
+  installPlugin("agy", opts);
+  const marker = path.join(dir, ".awa-install.json");
+  const receipt = JSON.parse(fs.readFileSync(marker, "utf8"));
+  const old = "skills/awa-ui/SKILL.md";
+  receipt.files[old] = createHash("sha256").update("original").digest("hex");
+  fs.writeFileSync(marker, JSON.stringify(receipt));
+  const file = path.join(dir, old);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, edited ? "mine" : "original");
+  installPlugin("agy", opts);
+  expect(fs.existsSync(file)).toBe(edited);
+  expect(fs.existsSync(path.join(dir, "skills", "awa-watch", "SKILL.md"))).toBe(true);
+  uninstallPlugin("agy", opts);
+  if (edited) expect(fs.readFileSync(file, "utf8")).toBe("mine");
 });
 
 it("uses the bridge's own data directory and respects explicit CLI overrides", () => {

@@ -4,11 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAdapter, listRegisteredAgents, registerAdapter } from "../src/adapters/registry.js";
 import { CodexAdapter } from "../src/adapters/codex.js";
 import { saveConfig } from "../src/config.js";
 import { RunTracker } from "../src/runs.js";
+import * as launcher from "../src/tui/launcher.js";
 import { createMcpServer } from "../src/mcp/server.js";
 import { SessionStore } from "../src/store.js";
 
@@ -25,6 +26,7 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir && fs.existsSync(dir)) {
@@ -33,8 +35,8 @@ afterEach(() => {
   }
 });
 
-describe("MCP server (minimal 4-tool relay)", () => {
-  it("exposes awa_run, awa_tui, awa_sessions, and awa_ui, dynamically lists agents, and manages Web UI daemon", async () => {
+describe("MCP server (minimal 5-tool relay)", () => {
+  it("reports tasks across projects and launches a monitor only on explicit request", async () => {
     const dataDir = makeTempDir("awa-mcp-data-");
     const workspaceDir = makeTempDir("awa-mcp-ws-");
     const store = new SessionStore(dataDir);
@@ -62,7 +64,7 @@ describe("MCP server (minimal 4-tool relay)", () => {
     try {
       const listedTools = await client.listTools();
       const toolNames = listedTools.tools.map((t) => t.name).sort();
-      expect(toolNames).toEqual(["awa_run", "awa_sessions", "awa_tui", "awa_ui"]);
+      expect(toolNames).toEqual(["awa_run", "awa_sessions", "awa_status", "awa_tui", "awa_watch"]);
 
       const sessionsRes = await client.callTool({
         name: "awa_sessions",
@@ -76,39 +78,36 @@ describe("MCP server (minimal 4-tool relay)", () => {
       );
       expect(availableNames).toEqual(expect.arrayContaining(["codex", "agy"]));
 
-      // Test awa_ui status -> open (no browser) -> reuse -> stop
-      const uiBefore = JSON.parse(
-        ((await client.callTool({ name: "awa_ui", arguments: { action: "status" } })).content as Array<{ text: string }>)[0].text
-      );
-      expect(uiBefore.running).toBe(false);
-
-      const uiOpen1 = JSON.parse(
-        (
-          (await client.callTool({
-            name: "awa_ui",
-            arguments: { action: "open", openBrowser: false },
-          })).content as Array<{ text: string }>
-        )[0].text
-      );
-      expect(uiOpen1.running).toBe(true);
-      expect(uiOpen1.alreadyRunning).toBe(false);
-      expect(uiOpen1.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=/);
-
-      const uiOpen2 = JSON.parse(
-        (
-          (await client.callTool({
-            name: "awa_ui",
-            arguments: { action: "open", openBrowser: false },
-          })).content as Array<{ text: string }>
-        )[0].text
-      );
-      expect(uiOpen2.alreadyRunning).toBe(true);
-      expect(uiOpen2.pid).toBe(uiOpen1.pid);
-
-      const uiStop = JSON.parse(
-        ((await client.callTool({ name: "awa_ui", arguments: { action: "stop" } })).content as Array<{ text: string }>)[0].text
-      );
-      expect(uiStop.stopped).toBe(true);
+      const launch = vi.spyOn(launcher, "launchWatchWindow").mockResolvedValue({
+        terminal: "tmux", commandPreview: "mock",
+      });
+      async function call(name: string, args = {}) {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError).toBeFalsy();
+        return JSON.parse((result.content as Array<{ text: string }>)[0].text);
+      }
+      const tracker = new RunTracker(dataDir);
+      const input = { mode: "run" as const, agent: "codex", originAgent: "agy",
+        cwd: workspaceDir, summary: "Review tests", sessionId: "private" };
+      const run = tracker.start(input);
+      tracker.setPid(run.id, process.pid);
+      tracker.start({ ...input, mode: "tui", cwd: dataDir });
+      for (let i = 0; i < 6; i++) {
+        tracker.finish(tracker.start(input).id, { status: "done", outputSummary: "private" });
+      }
+      const status = await call("awa_status");
+      expect(status).toMatchObject({ runningCount: 1, startingCount: 1, activeRunsCount: 2, recentRuns: [] });
+      expect(status.activeRuns).toContainEqual(expect.objectContaining({
+        id: run.id, agent: "codex", originAgent: "agy", project: path.basename(workspaceDir),
+        summary: input.summary, elapsedSeconds: expect.any(Number),
+      }));
+      const recent = await call("awa_status", { recent: true });
+      expect(recent.recentRuns).toHaveLength(5);
+      expect(JSON.stringify(recent)).not.toMatch(/private|"pid"|"cwd"/);
+      expect(launch).not.toHaveBeenCalled();
+      expect(await call("awa_watch")).toEqual({ requested: true, terminal: "tmux" });
+      expect(launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ dataDir }));
+      expect(tracker.list().length).toBe(8);
     } finally {
       await client.close();
       await server.close();
@@ -122,10 +121,26 @@ describe("MCP server (minimal 4-tool relay)", () => {
   });
 });
 
-describe("plugin bundle contracts (universal awa subagent + 3 manual commands)", () => {
-  const commands = ["awa-run", "awa-tui", "awa-ui"];
+describe("plugin bundle contracts (universal awa subagent + 4 manual commands)", () => {
+  const commands = ["awa-run", "awa-tui", "awa-status", "awa-watch"];
 
-  it("ships universal awa.md subagent and 3 manual-only skills in AGY plugin", () => {
+  it("uses the same name, summary, version and logo in both plugin lists", () => {
+    const read = (file: string) => fs.readFileSync(path.join(repoRoot, file), "utf8");
+    const pkg = JSON.parse(read("package.json"));
+    const agy = JSON.parse(read("plugins/agy/plugin.json"));
+    const codex = JSON.parse(read("plugins/codex/.codex-plugin/plugin.json"));
+    for (const manifest of [agy, codex]) {
+      expect(manifest.version).toBe(pkg.version);
+      expect(manifest.description).toBe(pkg.plugin.description);
+    }
+    expect(agy.displayName).toBe(pkg.plugin.displayName);
+    expect(codex.interface.displayName).toBe(pkg.plugin.displayName);
+    expect(codex.interface.shortDescription).toBe(pkg.plugin.description);
+    expect(read(path.join("plugins/agy", agy.logo)))
+      .toBe(read(path.join("plugins/codex", codex.interface.logo)));
+  });
+
+  it("ships universal awa.md subagent and 4 manual-only skills in AGY plugin", () => {
     for (const cmd of commands) {
       const skillPath = path.join(repoRoot, "plugins", "agy", "skills", cmd, "SKILL.md");
       expect(fs.existsSync(skillPath)).toBe(true);
@@ -141,7 +156,7 @@ describe("plugin bundle contracts (universal awa subagent + 3 manual commands)",
     expect(agentText).toContain("mainAgent: false");
   });
 
-  it("ships universal awa.toml subagent and 3 manual-only skills with SVG icons in Codex plugin", () => {
+  it("ships universal awa.toml subagent and 4 manual-only skills with SVG icons in Codex plugin", () => {
     for (const cmd of commands) {
       const skillPath = path.join(repoRoot, "plugins", "codex", "skills", cmd, "SKILL.md");
       const policyPath = path.join(

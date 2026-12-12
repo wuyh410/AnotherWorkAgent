@@ -1,12 +1,13 @@
 {
   "name": "another-work-agent",
-  "displayName": "Another Work Agent (CLI Relay)",
-  "version": "0.6.0",
+  "displayName": "Another Work Agent",
+  "version": "0.7.0",
   "logo": "assets/logo.svg",
-  "description": "Minimal extensible multi-CLI relay, universal awa subagent, and manual-only slash commands (/awa-run, /awa-tui, /awa-ui) to invoke external CLI agents and monitor background runs.",
+  "description": "在不同 AI 编程助手之间分派任务、交接会话和监控运行状态。",
   "suggestedPrompts": [
     "开始执行任务，编码任务交由 codex /awa-run",
     "/awa-tui 使用 codex tui 处理",
-    "/awa-ui"
+    "/awa-status",
+    "/awa-watch"
   ]
 }

@@ -89,6 +89,22 @@ try {
     throw "Could not find awa.mjs and plugins/ in source: $Source. Run 'npm run build' first if installing from source repo."
   }
 
+  # v0.6.0 verifies daemon identity. Never signal a PID read from disk.
+  $oldCli = Join-Path $AppDir "awa.mjs"
+  if (Test-Path -LiteralPath (Join-Path $DataDir "ui-daemon.json")) {
+    if (-not (Test-Path -LiteralPath $oldCli -PathType Leaf)) {
+      throw "Legacy monitor state found without its runtime. Check the old installation first."
+    }
+    $oldVersion = & $nodeExe $oldCli --version
+    if ($LASTEXITCODE -ne 0 -or $oldVersion -ne "0.6.0") {
+      throw "Cannot verify the legacy monitor. Close it and check its state before upgrading."
+    }
+    & $nodeExe $oldCli stop --json --data-dir $DataDir
+    if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $DataDir "ui-daemon.json"))) {
+      throw "Legacy monitor shutdown failed. Runtime left intact."
+    }
+  }
+
   # Deploy self-contained bundle to ~/.another-work-agent/app (zero npm, PATH untouched)
   New-Item -ItemType Directory -Path $AppDir -Force | Out-Null
   Copy-Item -Path $resolved.Bundle -Destination (Join-Path $AppDir "awa.mjs") -Force

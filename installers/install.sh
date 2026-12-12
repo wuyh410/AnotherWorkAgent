@@ -16,7 +16,7 @@ while [ $# -gt 0 ]; do
       shift
       DATA_DIR="${1:-}"
       ;;
-    --no-setup|--no-ui)
+    --no-setup)
       RUN_SETUP=0
       ;;
     -y|--yes)
@@ -150,6 +150,18 @@ fi
 
 SRC_BUNDLE="${BUNDLE_PAIR%%|*}"
 SRC_PLUGINS="${BUNDLE_PAIR#*|}"
+
+# Only v0.6.0 supports authenticated shutdown. Never signal a PID from disk.
+if [ -f "$DATA_DIR/ui-daemon.json" ]; then
+  if [ ! -f "$APP_DIR/awa.mjs" ] || [ "$("$NODE_BIN" "$APP_DIR/awa.mjs" --version)" != "0.6.0" ]; then
+    echo "Cannot verify the legacy monitor. Close it and check its state before upgrading." >&2
+    exit 1
+  fi
+  if ! "$NODE_BIN" "$APP_DIR/awa.mjs" stop --json --data-dir "$DATA_DIR" || [ -f "$DATA_DIR/ui-daemon.json" ]; then
+    echo "Legacy monitor shutdown failed. Runtime left intact." >&2
+    exit 1
+  fi
+fi
 
 mkdir -p "$APP_DIR"
 cp "$SRC_BUNDLE" "$APP_DIR/awa.mjs"

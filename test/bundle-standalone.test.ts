@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,11 +40,11 @@ afterEach(() => {
 });
 
 describe("Zero-npm standalone single-file bundle (dist/awa.mjs)", () => {
-  it("runs cleanly with zero node_modules, serves embedded Web UI, and installs AGY plugin", async () => {
+  it("runs cleanly with zero node_modules, monitors tasks without a TTY, and installs AGY plugin", async () => {
     const bundleSrc = path.join(repoRoot, "dist", "awa.mjs");
     expect(fs.existsSync(bundleSrc)).toBe(true);
 
-    // Copy ONLY awa.mjs + plugins/ into an isolated directory with no node_modules, no package.json, no ui/public
+    // Copy ONLY awa.mjs + plugins/ into an isolated directory with no node_modules, no package.json
     const isolatedRoot = makeTempDir("awa-standalone-");
     const appDir = path.join(isolatedRoot, "app");
     const dataDir = path.join(isolatedRoot, "data");
@@ -72,60 +72,24 @@ describe("Zero-npm standalone single-file bundle (dist/awa.mjs)", () => {
     ) as { cliPath: string };
     expect(path.resolve(runtimeJson.cliPath)).toBe(path.resolve(standaloneCli));
 
-    // 3. Launch detached single-instance daemon from standalone bundle and verify embedded HTML/CSS/JS + plugin install
-    const openRaw = execFileSync(
-      process.execPath,
-      [standaloneCli, "open", "--no-open", "--json", "--data-dir", dataDir],
-      { cwd: isolatedRoot, encoding: "utf8" }
-    );
-    const daemon = JSON.parse(openRaw) as {
-      pid: number;
-      port: number;
-      token: string;
-      url: string;
-    };
-
-    try {
-      const base = `http://127.0.0.1:${daemon.port}`;
-      const htmlRes = await fetch(`${base}/`);
-      expect(htmlRes.status).toBe(200);
-      expect(await htmlRes.text()).toContain("后台 Agent 运行状态");
-
-      const logo = await fetch(base + "/awa-logo.svg");
-      expect(logo.headers.get("content-type")).toBe("image/svg+xml");
-      expect(await logo.text()).toContain("<svg");
-
-      const cssRes = await fetch(`${base}/styles.css`);
-      expect(cssRes.status).toBe(200);
-      expect(await cssRes.text()).toContain("--accent");
-
-      const jsRes = await fetch(`${base}/app.js`);
-      expect(jsRes.status).toBe(200);
-      expect(await jsRes.text()).toContain("X-AWA-Token");
-
-      // Configure isolated AGY plugin target & install via Web API
-      const putCfg = await fetch(`${base}/api/config`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "X-AWA-Token": daemon.token,
-        },
-        body: JSON.stringify({ agyPluginDir: agyTargetDir }),
-      });
-      expect(putCfg.status).toBe(200);
-
-      const inst = await fetch(`${base}/api/plugins/agy/install`, {
-        method: "POST",
-        headers: { "X-AWA-Token": daemon.token },
-      });
-      expect(inst.status).toBe(200);
-      expect(fs.existsSync(path.join(agyTargetDir, "skills", "awa-ui", "SKILL.md"))).toBe(true);
-    } finally {
-      execFileSync(process.execPath, [standaloneCli, "stop", "--data-dir", dataDir], {
-        cwd: isolatedRoot,
-        encoding: "utf8",
-      });
+    const cli = (...args: string[]) => spawnSync(process.execPath,
+      [standaloneCli, ...args, "--data-dir", dataDir], { cwd: isolatedRoot, encoding: "utf8",
+        timeout: 5000, env: { ...process.env, AWA_AGY_PLUGIN_DIR: agyTargetDir, CODEX_HOME: isolatedRoot } });
+    expect(cli("install", "agy").status).toBe(0);
+    expect(fs.existsSync(path.join(agyTargetDir, "skills", "awa-watch", "SKILL.md"))).toBe(true);
+    const status = JSON.parse(cli("status", "--json").stdout);
+    expect(status.activeRunsCount).toBe(0);
+    expect(status.plugins[0].state).toBe("installed");
+    const watch = cli("watch");
+    expect(watch.status).toBe(0);
+    expect(watch.stdout).toContain("当前没有");
+    expect(watch.stdout).not.toContain("\x1b");
+    for (const command of ["ui", "open", "ui-daemon", "stop"]) {
+      const result = cli(command);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/awa status.*awa watch.*awa setup/);
     }
+    expect(fs.existsSync(path.join(dataDir, "ui-daemon.json"))).toBe(false);
   });
 
   it("exports one portable bundle and preserves other files in the output directory", () => {
@@ -139,7 +103,7 @@ describe("Zero-npm standalone single-file bundle (dist/awa.mjs)", () => {
     expect(fs.existsSync(path.join(outDir, "portable", "awa.mjs"))).toBe(true);
     expect(fs.existsSync(path.join(outDir, "portable", "install.ps1"))).toBe(true);
     expect(fs.existsSync(path.join(outDir, "portable", "install.sh"))).toBe(true);
-    expect(fs.existsSync(path.join(outDir, "portable", "plugins", "agy", "skills", "awa-ui", "SKILL.md"))).toBe(true);
+    expect(fs.existsSync(path.join(outDir, "portable", "plugins", "agy", "skills", "awa-status", "SKILL.md"))).toBe(true);
 
     expect(fs.existsSync(path.join(outDir, "plugins"))).toBe(false);
     expect(fs.readFileSync(path.join(outDir, "keep"), "utf8")).toBe("keep");
@@ -151,6 +115,8 @@ describe("Zero-npm standalone single-file bundle (dist/awa.mjs)", () => {
       expect(files).toContain("portable/plugins/codex/.codex-plugin/plugin.json");
       expect(files).toContain("portable/install.ps1");
       expect(files).toContain("portable/install.sh");
+      expect(files).not.toContain("awa-ui");
+      expect(files).toContain("portable/plugins/codex/skills/awa-watch/SKILL.md");
     }
   });
 });

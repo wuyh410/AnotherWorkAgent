@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+const retired = "skills/awa-ui/SKILL.md";
 const marker = ".awa-install.json";
 const plugin = "another-work-agent";
 
@@ -58,9 +59,10 @@ function ownership(dir: string): Record<string, string> | undefined {
 
 export function installAgyFiles(source: string, dir: string, mcp: string): void {
   const files = bundledFiles(source);
-  checkTarget(dir, files);
+  checkTarget(dir, [...files, retired]);
+  let previous: Record<string, string> | undefined;
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) {
-    const previous = ownership(dir);
+    previous = ownership(dir);
     if (previous) {
       for (const file of files) {
         const target = path.join(dir, file);
@@ -78,12 +80,19 @@ export function installAgyFiles(source: string, dir: string, mcp: string): void 
     fs.writeFileSync(target, bytes);
     hashes[file] = hash(bytes);
   }
+  const old = path.join(dir, retired);
+  if (!files.includes(retired) && fs.existsSync(old)) {
+    if (previous?.[retired] === hash(fs.readFileSync(old))) {
+      fs.unlinkSync(old);
+      try { fs.rmdirSync(path.dirname(old)); } catch { /* Keep other files. */ }
+    } else console.warn("保留无法确认归属或已修改的旧技能 " + old);
+  }
   fs.writeFileSync(path.join(dir, marker), JSON.stringify({ name: plugin, files: hashes }, null, 2));
 }
 
 export function uninstallAgyFiles(source: string, dir: string): void {
   dir = path.resolve(dir);
-  const files = bundledFiles(source);
+  const files = [...new Set([...bundledFiles(source), retired])];
   checkTarget(dir, files);
   if (!fs.existsSync(dir) || !fs.readdirSync(dir).length) return;
   const receipt = ownership(dir);

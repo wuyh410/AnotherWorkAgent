@@ -1,10 +1,14 @@
-import readline from "node:readline";
-import { getPackageInfo, resolveDataDir, syncRuntimeShim } from "./config.js";
-import { getAllPluginStatuses, installPlugin, type PluginStatusInfo } from "./plugins.js";
-import { ensureUiDaemon } from "./ui/daemon.js";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  type AwaConfig, getPackageInfo, loadConfig, resolveDataDir, runtimeContext, saveConfig, syncRuntimeShim,
+} from "./config.js";
+import { getAllPluginStatuses, installPlugin, uninstallPlugin, type PluginHostId } from "./plugins.js";
+import { Shortcuts, type Entry, type EntryState } from "./shortcuts.js";
+import { fit, showScreen, style } from "./tui/screen.js";
+import { watch } from "./tui/watch.js";
 
-export type SetupItemId = "install-agy" | "install-codex" | "start-ui";
-
+export type SetupItemId = "install-agy" | "install-codex" | Entry;
 export interface SetupItem {
   id: SetupItemId;
   label: string;
@@ -15,7 +19,6 @@ export interface SetupItem {
 export interface SetupWizardOptions {
   dataDir?: string;
   yes?: boolean;
-  openBrowser?: boolean;
   selectedIds?: SetupItemId[];
 }
 
@@ -28,262 +31,208 @@ export interface SetupStepOutcome {
 export interface SetupWizardResult {
   cancelled: boolean;
   outcomes: SetupStepOutcome[];
-  uiUrl?: string;
 }
 
-const ANSI = {
-  reset: "\x1b[0m",
-  bold: "\x1b[1m",
-  dim: "\x1b[2m",
-  cyan: "\x1b[36m",
-  green: "\x1b[32m",
-  yellow: "\x1b[33m",
-  red: "\x1b[31m",
-  hideCursor: "\x1b[?25l",
-  showCursor: "\x1b[?25h",
+const entryLabels = {
+  monitor: process.platform === "win32" ? "开始菜单 · AWA Monitor" : "应用菜单 · AWA Monitor",
+  command: process.platform === "win32" ? "终端命令 awa · 用户 PATH" : "终端命令 awa · ~/.local/bin",
+};
+const stateLabels: Record<EntryState, string> = {
+  enabled: "已启用", disabled: "未启用", conflict: "已占用，保留原入口", unsupported: "当前环境不支持",
+};
+const paths: Record<keyof AwaConfig, string> = {
+  agyBin: "AGY 可执行文件", codexBin: "Codex 可执行文件",
+  agyPluginDir: "AGY 插件目录", codexHome: "CODEX_HOME",
+};
+const envKeys = {
+  agyBin: "AWA_AGY_BIN", codexBin: "AWA_CODEX_BIN", agyPluginDir: "AWA_AGY_PLUGIN_DIR", codexHome: "CODEX_HOME",
 };
 
-export function hasDesktopDisplay(): boolean {
-  if (process.platform === "win32" || process.platform === "darwin") {
-    return true;
-  }
-  return Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
-}
-
-function formatPluginHint(p: PluginStatusInfo): string {
-  const cliPart = p.cliAvailable ? `CLI 已就绪` : `未检测到 ${p.host} CLI`;
-  if (p.state === "installed") {
-    return `${cliPart} · 已安装 v${p.installedVersion}（重新同步）`;
-  }
-  if (p.state === "outdated") {
-    return `${cliPart} · 建议更新至 v${p.bundledVersion}`;
-  }
-  return `${cliPart} · 未安装`;
-}
-
 export function buildSetupItems(dataDir?: string): SetupItem[] {
-  const dataRoot = resolveDataDir(dataDir);
-  const plugins = getAllPluginStatuses({ dataDir: dataRoot });
-  const agy = plugins.find((p) => p.host === "agy")!;
-  const codex = plugins.find((p) => p.host === "codex")!;
-  const desktop = hasDesktopDisplay();
-
-  return [
-    {
-      id: "install-agy",
-      label: "安装 / 更新 AGY 薄插件（含 /awa-run, /awa-tui, /awa-ui）",
-      hint: formatPluginHint(agy),
-      checked: agy.cliAvailable || agy.state !== "not_installed",
-    },
-    {
-      id: "install-codex",
-      label: "安装 / 更新 Codex 薄插件（含 $awa-run, $awa-tui, $awa-ui）",
-      hint: formatPluginHint(codex),
-      checked: codex.cliAvailable,
-    },
-    {
-      id: "start-ui",
-      label: desktop
-        ? "启动后台单实例 Web 控制台并打开浏览器"
-        : "启动后台单实例 Web 控制台（无桌面环境，输出链接）",
-      hint: desktop
-        ? "无黑框后台静默运行，随时可用 /awa-ui 或 awa open 唤出"
-        : "SSH 环境可通过端口转发访问，随时可用 awa stop 停止",
-      checked: desktop,
-    },
-  ];
+  const items: SetupItem[] = getAllPluginStatuses({ dataDir }).map(p => ({
+    id: p.host === "agy" ? "install-agy" : "install-codex",
+    label: "安装 / 更新 " + p.displayName,
+    hint: (p.cliAvailable ? "CLI 已就绪" : "未检测到 CLI") + " · " + p.details,
+    checked: p.cliAvailable || (p.host === "agy" && p.state !== "not_installed"),
+  }));
+  for (const id of ["monitor", "command"] as const) {
+    if (id === "monitor" && process.platform !== "win32" &&
+        !(process.platform === "linux" && (process.env.DISPLAY || process.env.WAYLAND_DISPLAY))) continue;
+    items.push({ id, label: entryLabels[id], checked: false, hint: "可选 · 仅当前用户，可在设置中撤销" });
+  }
+  return items;
 }
 
-async function promptChecklistTui(
-  items: SetupItem[],
-  version: string,
-  dataDir: string
-): Promise<SetupItem[] | null> {
-  return await new Promise<SetupItem[] | null>((resolve) => {
-    let cursor = 0;
-    let renderedLines = 0;
+interface Choice<T> {
+  id: T;
+  label: string;
+  hint?: string;
+  checked?: boolean;
+}
 
-    const render = () => {
-      if (renderedLines > 0) {
-        process.stdout.write(`\x1b[${renderedLines}A\x1b[J`);
-      }
-
-      const lines: string[] = [
-        `${ANSI.bold}${ANSI.cyan}┌─ AnotherWorkAgent v${version} 安装与管理向导 ─┐${ANSI.reset}`,
-        `${ANSI.dim}  数据目录: ${dataDir}${ANSI.reset}`,
-        "",
-      ];
-
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        const focused = i === cursor;
-        const pointer = focused ? `${ANSI.cyan}❯${ANSI.reset}` : " ";
-        const box = item.checked
-          ? `${ANSI.green}[✓]${ANSI.reset}`
-          : `${ANSI.dim}[ ]${ANSI.reset}`;
-        const label = focused ? `${ANSI.bold}${item.label}${ANSI.reset}` : item.label;
-        lines.push(`  ${pointer} ${box} ${label}`);
-        lines.push(`        ${ANSI.dim}${item.hint}${ANSI.reset}`);
-      }
-
-      lines.push("");
-      lines.push(
-        `${ANSI.dim}  操作: ↑/↓ 移动  Space 勾选/取消  A 全选/取消  Enter 开始执行  Q 退出${ANSI.reset}`
-      );
-
-      const output = lines.join("\n") + "\n";
-      renderedLines = lines.length;
-      process.stdout.write(output);
-    };
-
-    const cleanup = () => {
-      process.stdin.off("keypress", onKeypress);
-      try {
-        if (process.stdin.isTTY) {
-          process.stdin.setRawMode(false);
-        }
-      } catch {
-        // ignore
-      }
-      process.stdin.pause();
-      process.stdout.write(ANSI.showCursor);
-    };
-
-    const onKeypress = (_str: string, key: readline.Key) => {
-      if (!key) return;
-      if ((key.ctrl && key.name === "c") || key.name === "escape" || key.name === "q") {
-        cleanup();
-        resolve(null);
-        return;
-      }
-      if (key.name === "up" || key.name === "k") {
-        cursor = (cursor - 1 + items.length) % items.length;
-        render();
-        return;
-      }
-      if (key.name === "down" || key.name === "j") {
-        cursor = (cursor + 1) % items.length;
-        render();
-        return;
-      }
-      if (key.name === "space") {
-        items[cursor].checked = !items[cursor].checked;
-        render();
-        return;
-      }
-      if (key.name === "a") {
-        const allChecked = items.every((item) => item.checked);
-        for (const item of items) {
-          item.checked = !allChecked;
-        }
-        render();
-        return;
-      }
-      if (key.name === "return" || key.name === "enter") {
-        cleanup();
-        resolve(items);
-      }
-    };
-
-    readline.emitKeypressEvents(process.stdin);
-    if (process.stdin.isTTY) {
-      process.stdin.setRawMode(true);
-    }
-    process.stdin.resume();
-    process.stdout.write(ANSI.hideCursor);
-    render();
-    process.stdin.on("keypress", onKeypress);
+async function menu<T>(title: string, items: Choice<T>[], checklist = false, initial = 0): Promise<T | null> {
+  let cursor = initial;
+  return showScreen<T>({
+    draw(cols, rows) {
+      const height = rows - 4;
+      const offset = Math.max(0, cursor - height + 1);
+      const lines = items.slice(offset, offset + height).map((item, n) => {
+        const selected = n + offset === cursor;
+        const prefix = checklist ? (item.checked ? "[✓] " : "[ ] ") : "";
+        const line = fit((selected ? "› " : "  ") + prefix + item.label, cols);
+        return selected ? style.selected(line) : line;
+      });
+      return [style.title(fit(title, cols)), "", ...lines,
+        fit(items[cursor].hint || "", cols),
+        style.dim(fit(checklist ? "↑↓ 移动  空格 勾选  Enter 安装  Q 取消" : "↑↓ 移动  Enter 选择  Esc/Q 返回", cols))];
+    },
+    input(_, key) {
+      if (key.name === "q" || key.name === "escape") return null;
+      if (key.name === "up") cursor = (cursor + items.length - 1) % items.length;
+      if (key.name === "down") cursor = (cursor + 1) % items.length;
+      if (checklist && key.name === "space") items[cursor].checked = !items[cursor].checked;
+      if (key.name === "return") return items[cursor].id;
+    },
   });
 }
 
-export async function runSetupWizard(
-  options: SetupWizardOptions = {}
-): Promise<SetupWizardResult> {
-  const pkg = getPackageInfo();
-  const dataRoot = resolveDataDir(options.dataDir);
-  const items = buildSetupItems(dataRoot);
+async function confirm(message: string): Promise<boolean> {
+  return await menu(message, [{ id: false, label: "取消" }, { id: true, label: "确认" }]) === true;
+}
 
-  if (options.selectedIds) {
-    const selectedSet = new Set(options.selectedIds);
-    for (const item of items) {
-      item.checked = selectedSet.has(item.id);
-    }
+export function updatePath(root: string, key: keyof AwaConfig, value: string): AwaConfig {
+  const text = value.trim().replace(/^"(.*)"$/, "$1");
+  if (text && !path.isAbsolute(text) && (key === "agyPluginDir" || key === "codexHome" || /[\\/]/.test(text))) {
+    throw new Error("目录或文件路径请使用绝对路径");
   }
+  return saveConfig({ ...loadConfig(root), [key]: text || undefined }, root);
+}
 
-  let chosen: SetupItem[] | null = items;
-  const interactive = !options.yes && !options.selectedIds && Boolean(process.stdin.isTTY && process.stdout.isTTY);
-
-  if (interactive) {
-    chosen = await promptChecklistTui(items, pkg.version, dataRoot);
-    if (!chosen) {
-      console.log("\n已取消配置，可随时运行 `awa setup` 再次打开向导。");
-      return { cancelled: true, outcomes: [] };
+async function editPaths(root: string) {
+  const keys = Object.keys(paths) as (keyof AwaConfig)[];
+  while (true) {
+    const ctx = runtimeContext(root);
+    const key = await menu<keyof AwaConfig | "reset">("路径配置 · " + root, [
+      ...keys.map(id => ({
+        id, label: paths[id] + "  " + ctx[id],
+        hint: process.env[envKeys[id]] ? "环境变量 " + envKeys[id] + " 优先于配置文件" : "Enter 编辑，留空恢复默认值",
+      })),
+      { id: "reset", label: "恢复全部默认值" },
+    ]);
+    if (!key) return;
+    if (key === "reset") {
+      if (await confirm("清除四项自定义路径？环境变量仍然生效。")) saveConfig({}, root);
+      continue;
     }
-  } else if (!options.yes && !options.selectedIds) {
-    console.log(
-      `[AnotherWorkAgent] 非交互终端，按自动探测结果执行默认配置（可用 awa install / awa open 单独操作）。`
-    );
+    let text = loadConfig(root)[key] || "";
+    const result = await showScreen<string>({
+      draw(cols) {
+        let tail = text;
+        while (tail && fit(tail, cols - 4) !== tail) tail = tail.slice(1);
+        return [style.title(paths[key]), fit("当前生效  " + ctx[key], cols), "",
+          "> " + tail + "▏", style.dim(fit("Enter 保存  Ctrl+U 清空  Esc 取消", cols))];
+      },
+      input(ch, press) {
+        if (press.name === "escape") return null;
+        if (press.name === "return") return text;
+        if (press.ctrl && press.name === "u") text = "";
+        else if (press.name === "backspace") text = Array.from(text).slice(0, -1).join("");
+        else if (ch && !press.ctrl && !press.meta && !/[\x00-\x1f\x7f-\x9f]/.test(ch)) text += ch;
+      },
+    });
+    if (result !== null) updatePath(root, key, result);
   }
+}
 
-  const selected = chosen.filter((i) => i.checked);
+async function manage(root: string, shortcuts: Shortcuts) {
+  let message = "数据目录 " + root;
+  let cursor = 0;
+  while (true) {
+    const plugins = getAllPluginStatuses({ dataDir: root });
+    const entries = (["monitor", "command"] as const).flatMap(id => {
+      try {
+        const state = shortcuts.state(id);
+        return state === "unsupported" ? [] : [{ id, label: entryLabels[id] + "  ·  " + stateLabels[state] }];
+      } catch { return [{ id, label: entryLabels[id] + "  ·  无法读取" }]; }
+    });
+    const options: Choice<PluginHostId | Entry | "config" | "watch" | "exit">[] = [
+      ...plugins.map(p => ({ id: p.host, label: p.displayName + "  ·  " + p.details + (p.cliAvailable ? "" : "  ·  未检测到 CLI") })),
+      ...entries, { id: "config", label: "路径配置" }, { id: "watch", label: "打开实时看板" },
+      { id: "exit", label: "退出" },
+    ];
+    const action = await menu("Another Work Agent  /  设置  v" + getPackageInfo().version,
+      options.map(item => ({ ...item, hint: message })), false, cursor);
+    if (!action || action === "exit") return;
+    cursor = options.findIndex(o => o.id === action);
+    message = "数据目录 " + root;
+    try {
+      if (action === "watch") await watch(root);
+      else if (action === "config") await editPaths(root);
+      else if (action === "command" || action === "monitor") {
+        const enable = shortcuts.state(action) !== "enabled";
+        if (await confirm((enable ? "启用 " : "撤销 ") + entryLabels[action] + "？")) {
+          shortcuts.set(action, enable);
+          message = entryMessage(action, enable);
+        }
+      } else {
+        const plugin = plugins.find(p => p.host === action)!;
+        const op = await menu(plugin.displayName, [
+          { id: "install", label: "安装 / 更新", hint: plugin.targetDir },
+          { id: "remove", label: "卸载插件", hint: plugin.targetDir },
+        ]);
+        if (op === "install") message = installPlugin(action, { dataDir: root }).message;
+        if (op === "remove" && await confirm("确认卸载 " + plugin.displayName + " 的 AWA 插件？")) {
+          message = uninstallPlugin(action, { dataDir: root }).message;
+        }
+      }
+    } catch (err) { message = String(err); }
+  }
+}
+
+function entryMessage(id: Entry, enable: boolean) {
+  const hint = id !== "command" ? "" : process.platform === "win32"
+    ? "（重新登录后生效）" : "（请确认 ~/.local/bin 已在 PATH 中）";
+  return entryLabels[id] + (enable ? " 已启用" : " 已撤销") + hint;
+}
+
+export async function runSetupWizard(options: SetupWizardOptions = {}): Promise<SetupWizardResult> {
+  const root = resolveDataDir(options.dataDir);
+  const shortcuts = new Shortcuts(root);
+  const interactive = !options.yes && !options.selectedIds && process.stdin.isTTY && process.stdout.isTTY;
+  const marker = path.join(root, "setup.json");
   const outcomes: SetupStepOutcome[] = [];
-  let uiUrl: string | undefined;
-
-  console.log("");
-  const bridge = syncRuntimeShim(dataRoot);
-  console.log(`${ANSI.green}✓${ANSI.reset} 稳定入口垫片已就绪: ${bridge.shimPath}`);
-
-  if (selected.length === 0) {
-    console.log(`${ANSI.yellow}!${ANSI.reset} 未勾选任何操作项，已完成退出。`);
+  if (interactive && (fs.existsSync(marker) || getAllPluginStatuses({ dataDir: root }).some(p => p.state === "installed"))) {
+    syncRuntimeShim(root);
+    await manage(root, shortcuts);
     return { cancelled: false, outcomes };
   }
-
-  for (const item of selected) {
-    if (item.id === "install-agy") {
-      try {
-        const res = installPlugin("agy", { dataDir: dataRoot });
-        console.log(`${ANSI.green}✓${ANSI.reset} ${res.message}`);
-        outcomes.push({ id: item.id, ok: true, message: res.message });
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(`${ANSI.red}✗${ANSI.reset} AGY 插件安装失败: ${msg}`);
-        outcomes.push({ id: item.id, ok: false, message: msg });
-      }
-    } else if (item.id === "install-codex") {
-      try {
-        const res = installPlugin("codex", { dataDir: dataRoot, inheritStdio: false });
-        console.log(`${ANSI.green}✓${ANSI.reset} ${res.message}`);
-        outcomes.push({ id: item.id, ok: true, message: res.message });
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(`${ANSI.red}✗${ANSI.reset} Codex 插件安装失败: ${msg}`);
-        outcomes.push({ id: item.id, ok: false, message: msg });
-      }
-    } else if (item.id === "start-ui") {
-      try {
-        const openBrowser = options.openBrowser ?? hasDesktopDisplay();
-        const daemon = await ensureUiDaemon({
-          dataDir: dataRoot,
-          openBrowser,
-        });
-        uiUrl = daemon.url;
-        const suffix = daemon.alreadyRunning ? "（已复用后台实例）" : "（后台静默启动）";
-        const msg = `Web 控制台已就绪 ${suffix}: ${daemon.url}`;
-        console.log(`${ANSI.green}✓${ANSI.reset} ${msg}`);
-        outcomes.push({ id: item.id, ok: true, message: msg });
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(`${ANSI.red}✗${ANSI.reset} 启动 Web 控制台失败: ${msg}`);
-        outcomes.push({ id: item.id, ok: false, message: msg });
-      }
-    }
+  const items = buildSetupItems(root);
+  if (interactive && !(await menu("Another Work Agent  /  安装与更新", items, true))) {
+    return { cancelled: true, outcomes };
   }
 
-  console.log("");
-  console.log(`${ANSI.bold}常用快捷方式：${ANSI.reset}`);
-  console.log(`  • 在 AGY 对话中唤出/关闭控制台   : ${ANSI.cyan}/awa-ui${ANSI.reset}  或  ${ANSI.cyan}/awa-ui stop${ANSI.reset}`);
-  console.log(`  • 在 Codex 对话中唤出/关闭控制台 : ${ANSI.cyan}$awa-ui${ANSI.reset}  或  ${ANSI.cyan}$awa-ui stop${ANSI.reset}`);
-  console.log(`  • 终端随时唤出 / 停止 / 重新配置 : ${ANSI.cyan}awa open${ANSI.reset}  |  ${ANSI.cyan}awa stop${ANSI.reset}  |  ${ANSI.cyan}awa setup${ANSI.reset}`);
-
-  return { cancelled: false, outcomes, uiUrl };
+  syncRuntimeShim(root);
+  for (const item of items) {
+    const { id } = item;
+    if (options.yes && (id === "command" || id === "monitor")) continue;
+    if (options.selectedIds ? !options.selectedIds.includes(id) : !item.checked) continue;
+    try {
+      let message: string;
+      if (id === "monitor" || id === "command") {
+        shortcuts.set(id, true);
+        message = entryMessage(id, true);
+      } else {
+        message = installPlugin(id === "install-agy" ? "agy" : "codex", { dataDir: root }).message;
+      }
+      outcomes.push({ id, ok: true, message });
+      console.log("✓ " + message);
+    } catch (err) {
+      outcomes.push({ id, ok: false, message: String(err) });
+      console.error("✗ " + String(err));
+    }
+  }
+  fs.writeFileSync(marker, JSON.stringify({ version: getPackageInfo().version }) + "\n");
+  console.log("查询 /awa-status 或 $awa-status    监控 /awa-watch 或 $awa-watch");
+  console.log("终端入口 " + path.join(root, "bin", process.platform === "win32" ? "awa.cmd" : "awa") + " setup");
+  return { cancelled: false, outcomes };
 }

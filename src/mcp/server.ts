@@ -7,9 +7,9 @@ import { getAdapter, listRegisteredAgents } from "../adapters/registry.js";
 import { runtimeContext } from "../config.js";
 import { RunTracker } from "../runs.js";
 import { generateRecordId, removeTemporaryFile, SessionStore } from "../store.js";
-import { launchTuiWindow } from "../tui/launcher.js";
+import { launchTuiWindow, launchWatchWindow } from "../tui/launcher.js";
 import type { SessionRecord } from "../types.js";
-import { ensureUiDaemon, getUiDaemonStatus, stopUiDaemon } from "../ui/daemon.js";
+import { chatSnapshot, snapshot } from "../status.js";
 
 function ensureDirExists(dirPath: string): string {
   const resolved = path.resolve(dirPath);
@@ -278,75 +278,20 @@ export function createMcpServer(dataDir?: string): McpServer {
     }
   );
 
-  // 4. Open, inspect, or stop the single-instance background Web console
   server.tool(
-    "awa_ui",
-    "Open, check status of, or stop the local single-instance AnotherWorkAgent Web console (shows background running agents, plugin management, and settings).",
-    {
-      action: z
-        .enum(["open", "status", "stop"])
-        .optional()
-        .describe('Action to perform: "open" (default), "status", or "stop".'),
-      openBrowser: z
-        .boolean()
-        .optional()
-        .describe("Whether to open the local URL in the default browser when action is 'open' (default: true)."),
-    },
-    async (args) => {
-      const action = args.action ?? "open";
-      const runs = runTracker.list(30);
-      const activeRuns = runs
-        .filter((r) => r.status === "running")
-        .map((r) => ({
-          id: r.id,
-          mode: r.mode,
-          agent: r.agent,
-          originAgent: r.originAgent || null,
-          cwd: r.cwd,
-          summary: r.summary,
-          startedAt: r.startedAt,
-        }));
+    "awa_status",
+    "List all starting and running AWA tasks across projects, optionally including the five latest results.",
+    { recent: z.boolean().optional().describe("Include up to five finished tasks.") },
+    async ({ recent }) => formatJsonResult(chatSnapshot(snapshot(runTracker, recent)))
+  );
 
-      if (action === "stop") {
-        const stopped = await stopUiDaemon(store.rootDir);
-        return formatJsonResult({
-          action: "stop",
-          stopped: stopped.stopped,
-          pid: stopped.pid ?? null,
-          reason: stopped.reason ?? null,
-          activeRunsCount: activeRuns.length,
-        });
-      }
-
-      if (action === "status") {
-        const daemon = await getUiDaemonStatus(store.rootDir);
-        return formatJsonResult({
-          action: "status",
-          running: Boolean(daemon),
-          url: daemon?.url ?? null,
-          port: daemon?.port ?? null,
-          pid: daemon?.pid ?? null,
-          activeRunsCount: activeRuns.length,
-          activeRuns,
-        });
-      }
-
-      const daemon = await ensureUiDaemon({
-        dataDir: store.rootDir,
-        openBrowser: args.openBrowser ?? true,
-      });
-
-      return formatJsonResult({
-        action: "open",
-        running: true,
-        alreadyRunning: daemon.alreadyRunning,
-        browserOpened: daemon.browserOpened,
-        url: daemon.url,
-        port: daemon.port,
-        pid: daemon.pid,
-        activeRunsCount: activeRuns.length,
-        activeRuns,
-      });
+  server.tool(
+    "awa_watch",
+    "Open the live AWA monitor in a separate terminal on explicit request. Returns immediately.",
+    {},
+    async () => {
+      const window = await launchWatchWindow({ cliEntryPath, cwd: process.cwd(), dataDir: store.rootDir });
+      return formatJsonResult({ requested: true, terminal: window.terminal });
     }
   );
 

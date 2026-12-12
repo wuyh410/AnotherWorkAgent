@@ -69,7 +69,7 @@ export function getPackageInfo(): PackageInfo {
   let version =
     typeof __AWA_BUNDLED_VERSION__ === "string" && __AWA_BUNDLED_VERSION__.length > 0
       ? __AWA_BUNDLED_VERSION__
-      : "0.6.0";
+      : "0.7.0";
 
   if (fs.existsSync(pkgPath)) {
     try {
@@ -190,7 +190,7 @@ function resolveBinary(name: string, override: string | undefined, candidates: s
   return (process.platform === "win32" && candidates.find(candidate => fs.existsSync(candidate))) || name;
 }
 
-// Capture one configuration per operation so long-running MCP servers see UI edits.
+// Capture one configuration per operation so long-running MCP servers see setup edits.
 export function runtimeContext(dataDir?: string): RuntimeContext {
   const root = resolveDataDir(dataDir);
   const cfg = loadConfig(root);
@@ -224,14 +224,14 @@ try {
   runtime = JSON.parse(fs.readFileSync(runtimeFile, "utf8"));
 } catch (err) {
   console.error("[AnotherWorkAgent] Failed to read runtime.json at " + runtimeFile + ": " + err.message);
-  console.error('[AnotherWorkAgent] Re-run "awa install" or "awa ui" to refresh the runtime bridge.');
+  console.error('[AnotherWorkAgent] Re-run "awa install" or "awa sync" to refresh the runtime bridge.');
   process.exit(1);
 }
 
 const cliPath = runtime && typeof runtime.cliPath === "string" ? runtime.cliPath : "";
 if (!cliPath || !fs.existsSync(cliPath)) {
   console.error("[AnotherWorkAgent] Bridge target CLI not found: " + (cliPath || "(empty)"));
-  console.error('[AnotherWorkAgent] Re-run "awa install" or "awa ui" to refresh the runtime bridge.');
+  console.error('[AnotherWorkAgent] Re-run "awa install" or "awa sync" to refresh the runtime bridge.');
   process.exit(1);
 }
 

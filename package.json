@@ -1,7 +1,11 @@
 {
   "name": "another-work-agent",
-  "version": "0.6.0",
-  "description": "Minimal extensible multi-CLI MCP relay, thin AGY/Codex plugins, and on-demand local Web monitor for Antigravity (AGY), Codex CLI, and future CLI agents.",
+  "version": "0.7.0",
+  "plugin": {
+    "displayName": "Another Work Agent",
+    "description": "在不同 AI 编程助手之间分派任务、交接会话和监控运行状态。"
+  },
+  "description": "Minimal extensible multi-CLI MCP relay, thin AGY/Codex plugins, and terminal task monitor for Antigravity (AGY), Codex CLI, and future CLI agents.",
   "type": "module",
   "bin": {
     "awa": "./dist/awa.mjs"
@@ -18,7 +22,7 @@
     "pack:release": "npm run build && node scripts/pack-release.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "ui": "node dist/awa.mjs open",
+    "watch": "node dist/awa.mjs watch",
     "setup": "node dist/awa.mjs setup",
     "install:agy": "node dist/awa.mjs install agy",
     "install:codex": "node dist/awa.mjs install codex",

@@ -1,0 +1,8 @@
+interface:
+  display_name: "AWA Watch"
+  short_description: "在独立终端打开 AWA 实时任务看板。"
+  icon_small: "./assets/awa-watch.svg"
+  icon_large: "./assets/awa-watch.svg"
+  default_prompt: "Use $awa-watch to open the AWA monitor."
+policy:
+  allow_implicit_invocation: false

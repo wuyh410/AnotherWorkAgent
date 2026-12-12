@@ -17,6 +17,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - name: Check POSIX installer syntax
+        if: runner.os == 'Linux'
+        run: sh -n installers/install.sh
       - run: npm ci
       - run: npm run pack:release
+      - name: Verify packaged version and synchronized plugin manifests
+        run: git diff --exit-code -- plugins/agy/plugin.json plugins/codex/.codex-plugin/plugin.json
       - run: npm test -- --testTimeout=30000

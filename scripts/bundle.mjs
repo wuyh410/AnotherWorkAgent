@@ -8,16 +8,25 @@ const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..");
 
 const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-const uiPublicDir = path.join(repoRoot, "src", "ui", "public");
+const { displayName, description } = pkg.plugin;
 
-const embeddedUi = {};
-if (fs.existsSync(uiPublicDir)) {
-  for (const entry of fs.readdirSync(uiPublicDir, { withFileTypes: true })) {
-    if (entry.isFile()) {
-      embeddedUi[entry.name] = fs.readFileSync(path.join(uiPublicDir, entry.name), "utf8");
-    }
-  }
+// Keep checked-in manifests usable by both hosts, even before packaging.
+function syncManifest(relativePath, update) {
+  const file = path.join(repoRoot, "plugins", relativePath);
+  const original = fs.readFileSync(file, "utf8");
+  const manifest = JSON.parse(original);
+  Object.assign(manifest, { version: pkg.version, description });
+  update(manifest);
+  const next = JSON.stringify(manifest, null, 2) + "\n";
+  if (next !== original.replaceAll("\r\n", "\n")) fs.writeFileSync(file, next);
 }
+
+syncManifest("agy/plugin.json", manifest => {
+  manifest.displayName = displayName;
+});
+syncManifest("codex/.codex-plugin/plugin.json", manifest => {
+  Object.assign(manifest.interface, { displayName, shortDescription: description });
+});
 
 const outFile = path.join(repoRoot, "dist", "awa.mjs");
 
@@ -34,7 +43,6 @@ await esbuild.build({
   },
   define: {
     __AWA_BUNDLED_VERSION__: JSON.stringify(pkg.version),
-    __AWA_EMBEDDED_UI__: JSON.stringify(embeddedUi),
   },
   logLevel: "warning",
 });

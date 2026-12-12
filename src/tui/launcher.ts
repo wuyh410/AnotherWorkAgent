@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 
 export interface LaunchTuiOptions {
-  taskId: string;
-  target: string;
   cwd: string;
   dataDir: string;
   cliEntryPath: string;
   nodePath?: string;
 }
+
+export type TaskWindowOptions = LaunchTuiOptions & { taskId: string; target: string };
 
 export interface LaunchTuiResult {
   terminal: string;
@@ -67,16 +67,17 @@ function shellQuotePosix(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
-export async function launchTuiWindow(options: LaunchTuiOptions): Promise<LaunchTuiResult> {
+export function launchTuiWindow(options: TaskWindowOptions): Promise<LaunchTuiResult> {
+  return launchWindow(options, "AWA: " + options.target + " (" + options.taskId + ")", ["tui-run", options.taskId]);
+}
+
+export function launchWatchWindow(options: LaunchTuiOptions): Promise<LaunchTuiResult> {
+  return launchWindow(options, "AWA Monitor", ["watch"]);
+}
+
+async function launchWindow(options: LaunchTuiOptions, title: string, args: string[]): Promise<LaunchTuiResult> {
   const nodeBin = options.nodePath || process.execPath;
-  const title = `AWA: ${options.target} (${options.taskId})`;
-  const runnerArgs = [
-    options.cliEntryPath,
-    "tui-run",
-    options.taskId,
-    "--data-dir",
-    options.dataDir,
-  ];
+  const runnerArgs = [options.cliEntryPath, ...args, "--data-dir", options.dataDir];
 
   if (process.platform === "win32") {
     const localAppData =
@@ -171,6 +172,10 @@ end tell`;
     };
   }
 
+  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    throw new Error("No graphical terminal or tmux. Run manually: " + [nodeBin, ...runnerArgs].map(shellQuotePosix).join(" "));
+  }
+
   const linuxTerms: Array<{ bin: string; makeArgs: () => string[] }> = [
     {
       bin: "gnome-terminal",
@@ -206,6 +211,6 @@ end tell`;
   }
 
   throw new Error(
-    `Could not find a supported terminal emulator to launch TUI. Run manually: ${nodeBin} ${runnerArgs.join(" ")}`
+    `Could not find a supported terminal emulator to launch TUI. Run manually: ${[nodeBin, ...runnerArgs].map(shellQuotePosix).join(" ")}`
   );
 }

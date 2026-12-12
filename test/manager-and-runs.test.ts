@@ -14,9 +14,8 @@ import {
 } from "../src/config.js";
 import { getPluginStatus, installPlugin, uninstallPlugin } from "../src/plugins.js";
 import { RunTracker } from "../src/runs.js";
-import { buildSetupItems, runSetupWizard } from "../src/setup-tui.js";
+import { buildSetupItems, runSetupWizard, updatePath } from "../src/setup-tui.js";
 import { SessionStore } from "../src/store.js";
-import { stopUiDaemon } from "../src/ui/daemon.js";
 
 const tempDirs: string[] = [];
 
@@ -252,28 +251,18 @@ describe("RunTracker (lightweight background agent monitor)", () => {
 });
 
 describe("Interactive Setup TUI wizard (awa setup)", () => {
-  it("builds auto-detected items and executes selected plugin + background UI setup cleanly", async () => {
+  it("keeps shortcuts opt-in and installs the selected plugin", async () => {
     const dataDir = makeTempDir("awa-setup-test-");
-    const customAgyDir = path.join(dataDir, "agy-plugin");
-    saveConfig({ agyPluginDir: customAgyDir }, dataDir);
-
+    updatePath(dataDir, "agyPluginDir", path.join(dataDir, "agy-plugin"));
     const items = buildSetupItems(dataDir);
-    expect(items.map((i) => i.id)).toEqual(["install-agy", "install-codex", "start-ui"]);
-
-    try {
-      const res = await runSetupWizard({
-        dataDir,
-        yes: true,
-        openBrowser: false,
-        selectedIds: ["install-agy", "start-ui"],
-      });
-      expect(res.cancelled).toBe(false);
-      expect(res.outcomes).toHaveLength(2);
-      expect(res.outcomes.every((o) => o.ok)).toBe(true);
-      expect(res.uiUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=/);
-      expect(getPluginStatus("agy", { dataDir }).state).toBe("installed");
-    } finally {
-      await stopUiDaemon(dataDir);
-    }
+    expect(items.map(i => i.id)).toEqual(expect.arrayContaining(["install-agy", "install-codex", "command"]));
+    expect(items.filter(i => !i.id.startsWith("install-")).every(i => !i.checked)).toBe(true);
+    const res = await runSetupWizard({ dataDir, selectedIds: ["install-agy"] });
+    expect(res.outcomes).toEqual([expect.objectContaining({ id: "install-agy", ok: true })]);
+    expect(getPluginStatus("agy", { dataDir }).state).toBe("installed");
+    expect(fs.existsSync(path.join(dataDir, "setup.json"))).toBe(true);
+    expect(() => updatePath(dataDir, "codexHome", "./unsafe")).toThrow();
+    expect(updatePath(dataDir, "agyBin", "test-agy").agyBin).toBe("test-agy");
+    expect(updatePath(dataDir, "agyBin", "").agyBin).toBeUndefined();
   });
 });
