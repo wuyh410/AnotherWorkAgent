@@ -27,7 +27,8 @@ it("installs the extracted portable archive from a separate working directory", 
     const status = windows
       ? execFileSync("cmd.exe", ["/d", "/c", "awa.cmd", "status", "--json"], { ...options, cwd: path.join(data, "bin") })
       : execFileSync(path.join(data, "bin", "awa"), ["status", "--json"], options);
-    expect(JSON.parse(status).dataDir).toBe(data);
+    // Windows can report the same directory via a short (8.3) name or its full path.
+    expect(fs.realpathSync.native(JSON.parse(status).dataDir)).toBe(fs.realpathSync.native(data));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
