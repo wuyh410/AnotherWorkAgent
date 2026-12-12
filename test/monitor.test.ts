@@ -72,7 +72,7 @@ it("refreshes in place, tracks selection by id, scrolls and never stops the sele
 function host(platform: string): EntryHost {
   let userPath = "%USERPROFILE%\\Old;Other Folder";
   return {
-    platform, home: root, dataHome: root, desktop: true, searchPath: "",
+    platform, home: root, dataHome: root, desktop: true, searchPath: [],
     programs: () => path.join(root, "Programs"),
     createLink: (file, bridge) => fs.writeFileSync(file, bridge + " watch", { flag: "wx" }),
     userPath: () => userPath,
@@ -114,9 +114,11 @@ it("preserves raw Windows user PATH and entries added later", () => {
 
 it.each(["win32", "linux"])("refuses an existing %s command", platform => {
   const env = host(platform);
-  env.searchPath = root;
+  env.searchPath = [root];
   fs.writeFileSync(path.join(root, platform === "win32" ? "awa.cmd" : "awa"), "other");
-  expect(() => new Shortcuts(root, env).set("command", true)).toThrow();
+  const shortcuts = new Shortcuts(root, env);
+  expect(shortcuts.state("command")).toBe("conflict");
+  expect(() => shortcuts.set("command", true)).toThrow(/占用/);
 });
 
 it.skipIf(process.platform === "win32")("creates a reversible user symlink on headless Linux", () => {

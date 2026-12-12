@@ -24,7 +24,7 @@ export interface EntryHost {
   home: string;
   desktop: boolean;
   dataHome: string;
-  searchPath: string;
+  searchPath: string[];
   programs(): string;
   createLink(file: string, bridge: string): void;
   userPath(): string;
@@ -37,7 +37,7 @@ export function currentHost(): EntryHost {
     home, platform: process.platform,
     desktop: Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
     dataHome: process.env.XDG_DATA_HOME || path.join(home, ".local", "share"),
-    searchPath: process.env.PATH || "",
+    searchPath: (process.env.PATH || "").split(path.delimiter),
     programs: () => powershell("[Environment]::GetFolderPath('Programs')"),
     createLink(file, bridge) {
       powershell([
@@ -96,7 +96,7 @@ export class Shortcuts {
 
   private collision(): boolean {
     const names = this.windows ? ["awa.exe", "awa.cmd", "awa.bat", "awa.com", "awa.ps1"] : ["awa"];
-    return this.host.searchPath.split(this.windows ? ";" : ":").some(dir =>
+    return this.host.searchPath.some(dir =>
       dir && names.some(name => fs.existsSync(path.join(dir.replace(/^"|"$/g, ""), name))));
   }
 
